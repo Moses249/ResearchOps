@@ -6,6 +6,11 @@ use researchops::job_research::{
 fn assessment() -> Assessment {
     Assessment {
         country: Country::KR,
+        company: "Example employer".into(),
+        title: "Platform engineer".into(),
+        scope_eligible: true,
+        entry_eligible: true,
+        remote_scope: None,
         evidence_grade: EvidenceGrade::V1,
         eligibility: Eligibility::Meets,
         work_track: WorkTrack::Local,
@@ -54,6 +59,7 @@ fn evidence_is_distinct_from_fit_and_residence() {
     a.remote_status = RemoteStatus::Confirmed;
     assert!(assess(&a, "Rust experience", 2_000_000).is_err());
     a.remote_evidence = "Korea residence allowed".into();
+    a.remote_scope = Some("Korea".into());
     assert!(assess(&a, "Rust experience; Korea residence allowed", 2_000_000).is_ok());
     a.application_verified = false;
     assert!(assess(&a, "Rust experience", 2_000_000).is_err());
@@ -88,4 +94,15 @@ fn recovery_does_not_replace_seed_date() {
     assert!(!report_date_gate("2026-11-27", "2026-11-29", "2026-11-29").passed);
     assert!(report_date_gate("2026-11-29", "2026-11-29", "2026-11-29").passed);
     assert_eq!((0..5).filter(|n| prefer_today(*n)).count(), 3);
+}
+#[test]
+fn empty_lane_does_not_end_other_eligible_work() {
+    let mut lanes = LaneRotation::default();
+    assert!(!lanes.observe(0, false));
+    assert!(!lanes.observe(1, false));
+    assert!(!lanes.observe(2, true));
+    assert!(!lanes.observe(3, false));
+    assert!(!lanes.observe(0, false));
+    assert!(!lanes.observe(1, false));
+    assert!(lanes.observe(2, false));
 }

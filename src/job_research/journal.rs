@@ -11,6 +11,15 @@ use uuid::Uuid;
 pub struct Journal {
     path: PathBuf,
 }
+pub struct ArtifactRecord<'a> {
+    pub run: &'a str,
+    pub input_hash: &'a str,
+    pub template_hash: &'a str,
+    pub html: &'a str,
+    pub plain: &'a str,
+    pub manifest: &'a Value,
+    pub gates: &'a Value,
+}
 impl Journal {
     pub fn open(path: &Path) -> Result<Self> {
         let journal = Self { path: path.into() };
@@ -57,6 +66,29 @@ impl Journal {
         self.connection()?.execute("INSERT INTO job_sessions(id,run_id,started_at,stage,status) VALUES(?1,?2,?3,'preflight','running')",params![session,id,crate::engine::now()]).map_err(|_|anyhow::anyhow!("execution already active or storage unavailable"))?;
         Ok(session)
     }
+    pub fn has_active(&self) -> Result<bool> {
+        Ok(self.connection()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM job_sessions WHERE status='running')",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn bind_profile(&self, run: &str, fingerprint: &str) -> Result<()> {
+        self.detail(run)?;
+        let mut db = self.connection()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing:Option<String>=tx.query_row("SELECT json_extract(payload,'$.fingerprint') FROM job_events WHERE run_id=?1 AND kind='profile_binding' ORDER BY id LIMIT 1",[run],|r|r.get(0)).optional()?;
+        if let Some(existing) = existing {
+            ensure!(
+                existing == fingerprint,
+                "run profile scope changed; create a new run"
+            );
+        } else {
+            tx.execute("INSERT INTO job_events(run_id,created_at,kind,payload) VALUES(?1,?2,'profile_binding',?3)",params![run,crate::engine::now(),json!({"fingerprint":fingerprint}).to_string()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn event(&self, run: &str, session: &str, kind: &str, payload: &Value) -> Result<()> {
         let mut db = self.connection()?;
         let tx = db.transaction()?;
@@ -99,19 +131,82 @@ impl Journal {
         Ok(n)
     }
     pub fn bind_preparation(&self, id: &str, remote: &str, seed_date: &str) -> Result<()> {
-        self.connection()?.execute("UPDATE job_runs SET remote_id=?2,seed_as_of=?3 WHERE id=?1 AND (remote_id IS NULL OR remote_id=?2)",params![id,remote,seed_date])?;
+        ensure!(self.connection()?.execute("UPDATE job_runs SET remote_id=?2,seed_as_of=?3 WHERE id=?1 AND (remote_id IS NULL OR (remote_id=?2 AND seed_as_of=?3))",params![id,remote,seed_date])?==1,"preparation identity/date cannot change");
         Ok(())
     }
-    pub fn save_artifact(
-        &self,
-        run: &str,
-        input_hash: &str,
-        template_hash: &str,
-        html: &str,
-        plain: &str,
-        manifest: &Value,
-        gates: &Value,
-    ) -> Result<String> {
+    pub fn prepare_delivery(&self, artifact: &str, key: &str) -> Result<Value> {
+        ensure!(
+            self.artifact(artifact)?["gates"]["ready"] == true,
+            "report is not ready for delivery"
+        );
+        let db = self.connection()?;
+        let id = Uuid::new_v4().to_string();
+        db.execute("INSERT INTO job_delivery_intents(id,artifact_id,duplicate_key,status,created_at) VALUES(?1,?2,?3,'prepared',?4) ON CONFLICT(duplicate_key) DO NOTHING",params![id,artifact,key,crate::engine::now()])?;
+        let actual: String = db.query_row(
+            "SELECT id FROM job_delivery_intents WHERE duplicate_key=?1",
+            [key],
+            |r| r.get(0),
+        )?;
+        self.delivery(&actual)
+    }
+    pub fn delivery(&self, id: &str) -> Result<Value> {
+        Ok(self.connection()?.query_row("SELECT artifact_id,status,created_at FROM job_delivery_intents WHERE id=?1",[id],|r|Ok(json!({"id":id,"artifact_id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"created_at":r.get::<_,i64>(2)?})))?)
+    }
+    pub fn artifact_deliveries(&self, artifact: &str) -> Result<Vec<Value>> {
+        let db = self.connection()?;
+        let mut q = db.prepare(
+            "SELECT id FROM job_delivery_intents WHERE artifact_id=?1 ORDER BY created_at DESC",
+        )?;
+        let ids = q
+            .query_map([artifact], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ids.iter().map(|id| self.delivery(id)).collect()
+    }
+    pub fn claim_delivery(&self, id: &str) -> Result<()> {
+        ensure!(self.connection()?.execute("UPDATE job_delivery_intents SET status='sending' WHERE id=?1 AND status='prepared'",[id])?==1,"delivery is already in progress or uncertain");
+        Ok(())
+    }
+    pub fn delivery_event(&self, id: &str, state: &str, payload: &Value) -> Result<()> {
+        ensure!(
+            matches!(state, "sent_unconfirmed" | "verified" | "failed"),
+            "invalid delivery outcome"
+        );
+        let mut db = self.connection()?;
+        let tx = db.transaction()?;
+        ensure!(
+            tx.execute(
+                "UPDATE job_delivery_intents SET status=?2 WHERE id=?1 AND status<>'verified'",
+                params![id, state]
+            )? == 1,
+            "delivery missing or already verified"
+        );
+        tx.execute("INSERT INTO job_delivery_events(intent_id,created_at,state,payload) VALUES(?1,?2,?3,?4)",params![id,crate::engine::now(),state,payload.to_string()])?;
+        tx.commit()?;
+        ensure!(
+            self.delivery(id)?["status"] == state,
+            "delivery readback failed"
+        );
+        Ok(())
+    }
+    pub fn complete_delivered_run(&self, artifact: &str, intent: &str) -> Result<()> {
+        let receipt = self.delivery(intent)?;
+        ensure!(
+            receipt["artifact_id"] == artifact && receipt["status"] == "verified",
+            "verified delivery receipt required"
+        );
+        self.connection()?.execute("UPDATE job_runs SET status='COMPLETE' WHERE id=(SELECT run_id FROM job_artifacts WHERE id=?1)",[artifact])?;
+        Ok(())
+    }
+    pub fn save_artifact(&self, record: ArtifactRecord<'_>) -> Result<String> {
+        let ArtifactRecord {
+            run,
+            input_hash,
+            template_hash,
+            html,
+            plain,
+            manifest,
+            gates,
+        } = record;
         self.detail(run)?;
         let id = Uuid::new_v4().to_string();
         let db = self.connection()?;

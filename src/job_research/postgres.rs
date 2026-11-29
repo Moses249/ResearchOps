@@ -17,9 +17,204 @@ pub struct Archive {
     schema: String,
     pub profile: JobProfile,
 }
+pub struct PageCommit<'a> {
+    pub country: Country,
+    pub task: i64,
+    pub token: Uuid,
+    pub items: Value,
+    pub observed: i32,
+    pub next: Option<&'a str>,
+    pub terminal: Option<&'a str>,
+    pub payload: Value,
+}
+pub struct PriorityObservation<'a> {
+    pub evidence: &'a str,
+    pub linkedin_state: &'a str,
+    pub linkedin_url: Option<&'a str>,
+    pub display: Option<&'a str>,
+}
 impl Archive {
+    /// Debug-only seam for isolated loopback integration fixtures, never a runtime connection option.
+    #[cfg(debug_assertions)]
+    pub fn from_fixture(pool: PgPool, schema: &str, profile: JobProfile) -> Result<Self> {
+        ensure!(
+            schema.starts_with("fixture_")
+                && matches!(
+                    pool.connect_options().get_host(),
+                    "localhost" | "127.0.0.1" | "::1"
+                ),
+            "isolated loopback fixture required"
+        );
+        Ok(Self {
+            pool,
+            schema: quoted_schema(schema)?,
+            profile,
+        })
+    }
+    pub async fn mark_unverified(
+        &self,
+        id: &str,
+        country: Country,
+        key: &str,
+        batch: &str,
+        reason: &str,
+    ) -> Result<()> {
+        self.permit(country, Operation::Prepare)?;
+        ensure!(!reason.is_empty(), "unverified reason required");
+        let n=sqlx::query(&format!("UPDATE {}.candidate_scores SET assessed_at=now(),scope_eligible=false,entry_eligible=false,eligibility='uncertain',grade='V4',application_status='unconfirmed',technical=0,qualification=0,career=0,brand_or_region=0,conditions=0,evidence_detail=$5,requirements_detail=$5,exclusion_reason=$5,kr_work_track=CASE WHEN country='KR' THEN 'unknown' ELSE NULL END WHERE run_id=$1 AND country=$2 AND job_key=$3 AND source_batch_id=$4 AND assessed_at IS NULL",self.schema)).bind(id).bind(country.as_str()).bind(key).bind(batch).bind(reason).execute(&self.pool).await?.rows_affected();
+        ensure!(n == 1, "unverified candidate input changed");
+        Ok(())
+    }
+    pub async fn report_record(&self, payload: &Value) -> Result<String> {
+        self.permit(Country::KR, Operation::Deliver)?;
+        ensure!(
+            self.profile.allow_delivery,
+            "delivery is disabled in this profile"
+        );
+        let batch: String =
+            sqlx::query_scalar(&format!("SELECT {}.append_batch('REPORT',$1)", self.schema))
+                .bind(payload)
+                .fetch_one(&self.pool)
+                .await?;
+        ensure!(
+            self.batch_readback(&batch).await? == *payload,
+            "REPORT record readback mismatch"
+        );
+        Ok(batch)
+    }
+    pub async fn supplement(&self, id: &str, payload: &Value, attempt: &Value) -> Result<String> {
+        self.permit(Country::KR, Operation::Finalize)?;
+        let mut tx = self.pool.begin().await?;
+        let batch: String =
+            sqlx::query_scalar(&format!("SELECT {}.append_batch('KR',$1)", self.schema))
+                .bind(payload)
+                .fetch_one(&mut *tx)
+                .await?;
+        let n=sqlx::query(&format!("UPDATE {}.ranking_runs SET search_attempts=search_attempts||jsonb_build_array($2::jsonb) WHERE run_id=$1 AND finalized_at IS NULL",self.schema)).bind(id).bind(attempt).execute(&mut *tx).await?.rows_affected();
+        ensure!(n == 1, "weekly preparation changed");
+        tx.commit().await?;
+        self.batch_readback(&batch).await?;
+        Ok(batch)
+    }
+    pub async fn record_weekly_search(&self, id: &str, attempt: &Value) -> Result<()> {
+        self.permit(Country::KR, Operation::Finalize)?;
+        ensure!(
+            attempt["scope"].as_str().is_some()
+                && attempt["method"].as_str().is_some()
+                && attempt["result"].as_str().is_some(),
+            "invalid observed search attempt"
+        );
+        let n=sqlx::query(&format!("UPDATE {}.ranking_runs SET search_attempts=search_attempts||jsonb_build_array($2::jsonb) WHERE run_id=$1 AND finalized_at IS NULL",self.schema)).bind(id).bind(attempt).execute(&self.pool).await?.rows_affected();
+        ensure!(n == 1, "weekly run not active");
+        Ok(())
+    }
+    pub async fn record_priority(
+        &self,
+        id: &str,
+        country: Country,
+        key: &str,
+        observation: PriorityObservation<'_>,
+    ) -> Result<()> {
+        let PriorityObservation {
+            evidence,
+            linkedin_state,
+            linkedin_url,
+            display,
+        } = observation;
+        self.permit(country, Operation::Finalize)?;
+        ensure!(
+            matches!(linkedin_state, "visible" | "private" | "unavailable"),
+            "invalid LinkedIn observation"
+        );
+        let n=sqlx::query(&format!("UPDATE {}.priority_verification_queue SET state='attempted',attempted_at=now(),evidence=$4,linkedin_state=$5,linkedin_url=$6,linkedin_display=$7,linkedin_checked_at=now() WHERE run_id=$1 AND country=$2 AND job_key=$3",self.schema)).bind(id).bind(country.as_str()).bind(key).bind(evidence).bind(linkedin_state).bind(linkedin_url).bind(display).execute(&self.pool).await?.rows_affected();
+        ensure!(n == 1, "priority row missing");
+        Ok(())
+    }
+    pub async fn record_limits(&self, id: &str, limitations: &str) -> Result<()> {
+        self.permit(Country::KR, Operation::Finalize)?;
+        sqlx::query(&format!(
+            "UPDATE {}.ranking_runs SET limitations=$2 WHERE run_id=$1 AND finalized_at IS NULL",
+            self.schema
+        ))
+        .bind(id)
+        .bind(limitations)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+    pub async fn candidates(&self, id: &str) -> Result<Vec<Value>> {
+        Ok(sqlx::query_scalar(&format!("SELECT to_jsonb(s) FROM {}.candidate_scores s WHERE run_id=$1 AND assessed_at IS NULL ORDER BY country,job_key",self.schema)).bind(id).fetch_all(&self.pool).await?)
+    }
+    pub async fn save_assessment(
+        &self,
+        id: &str,
+        key: &str,
+        batch: &str,
+        a: &Assessment,
+        v: &Verdict,
+    ) -> Result<()> {
+        self.permit(a.country, Operation::Prepare)?;
+        let grade = format!("{:?}", a.evidence_grade);
+        let eligibility = match a.eligibility {
+            Eligibility::Meets => "meets",
+            Eligibility::Challenge => "challenge",
+            Eligibility::Ineligible => "ineligible",
+            Eligibility::Unknown => "uncertain",
+        };
+        let track = match a.work_track {
+            WorkTrack::Local => "local",
+            WorkTrack::Remote => "remote",
+            WorkTrack::Unknown => "unknown",
+        };
+        let remote = match a.remote_status {
+            RemoteStatus::Confirmed => "confirmed",
+            RemoteStatus::Unconfirmed => "unconfirmed",
+            RemoteStatus::Ineligible => "excluded",
+        };
+        let status = match a.evidence_grade {
+            EvidenceGrade::V1 => "active",
+            EvidenceGrade::V5 => "closed",
+            _ => "unconfirmed",
+        };
+        let mut tx = self.pool.begin().await?;
+        let count=sqlx::query(&format!("UPDATE {}.candidate_scores SET assessed_at=now(),scope_eligible=$5,entry_eligible=$6,eligibility=$7,grade=$8,application_status=$9,evidence_date=(now() at time zone 'Asia/Seoul')::date,evidence_urls=$10,evidence_detail=$11,requirements_detail=$12,exclusion_reason=$13,technical=$14,qualification=$15,career=$16,brand_or_region=$17,conditions=$18,kr_work_track=$19,remote_scope=$20,remote_korea_status=$21,remote_evidence=$22,company=$23,title=$24 WHERE run_id=$1 AND country=$2 AND job_key=$3 AND source_batch_id=$4 AND assessed_at IS NULL",self.schema))
+            .bind(id).bind(a.country.as_str()).bind(key).bind(batch).bind(a.scope_eligible).bind(a.entry_eligible).bind(eligibility).bind(&grade).bind(status).bind(json!([a.evidence_url])).bind(&a.quote).bind(a.score_reasons.join("; ")).bind(&a.exclusion_reason)
+            .bind(a.scores[0] as i32).bind(a.scores[1] as i32).bind(a.scores[2] as i32).bind(a.scores[3] as i32).bind(a.scores[4] as i32).bind(if a.country==Country::KR {Some(track)}else{None}).bind(&a.remote_scope).bind(if a.country==Country::KR {Some(remote)}else{None}).bind(&a.remote_evidence).bind(&a.company).bind(&a.title).execute(&mut *tx).await?.rows_affected();
+        ensure!(count == 1, "assessment input changed or already assessed");
+        let score:i32=sqlx::query_scalar(&format!("SELECT fit_score FROM {}.candidate_scores WHERE run_id=$1 AND country=$2 AND job_key=$3",self.schema)).bind(id).bind(a.country.as_str()).bind(key).fetch_one(&mut *tx).await?;
+        ensure!(
+            score == v.fit_score as i32,
+            "database score disagrees with policy"
+        );
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn priorities(&self, id: &str) -> Result<Vec<Value>> {
+        self.permit(Country::KR, Operation::Prepare)?;
+        let _: i32 = sqlx::query_scalar(&format!(
+            "SELECT {}.enqueue_ranking_priority($1)",
+            self.schema
+        ))
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(sqlx::query_scalar(&format!("SELECT to_jsonb(q)||jsonb_build_object('candidate',to_jsonb(s)) FROM {}.priority_verification_queue q JOIN {}.candidate_scores s USING(run_id,country,job_key) WHERE q.run_id=$1 AND (q.state='pending' OR q.linkedin_state='pending') ORDER BY q.priority,q.country,q.job_key",self.schema,self.schema)).bind(id).fetch_all(&self.pool).await?)
+    }
+    pub async fn ranking_status(&self, id: &str) -> Result<Value> {
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT to_jsonb(s) FROM {}.ranking_release_status s WHERE run_id=$1",
+            self.schema
+        ))
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
     pub async fn connect(config: &DatabaseConfig, profile: JobProfile) -> Result<Self> {
         profile.validate()?;
+        ensure!(
+            config.schema == profile.schema,
+            "database schema outside private profile scope"
+        );
         let schema = quoted_schema(&config.schema)?;
         let mut options = PgConnectOptions::from_str(&config.url)
             .map_err(|_| anyhow::anyhow!("invalid PostgreSQL connection"))?
@@ -29,6 +224,15 @@ impl Archive {
         if let Some(cert) = &config.root_certificate {
             options = options.ssl_root_cert(cert);
         }
+        let direct = options.get_host() == format!("db.{}.supabase.co", profile.project_ref);
+        let pooled = options.get_host().ends_with(".pooler.supabase.com")
+            && options
+                .get_username()
+                .ends_with(&format!(".{}", profile.project_ref));
+        ensure!(
+            (direct || pooled) && options.get_database() == Some("postgres"),
+            "connection outside pinned Supabase project scope"
+        );
         let pool = PgPoolOptions::new()
             .max_connections(4)
             .acquire_timeout(Duration::from_secs(10))
@@ -48,6 +252,87 @@ impl Archive {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
+    pub async fn batch_readback(&self, id: &str) -> Result<Value> {
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT payload FROM {}.batches WHERE batch_id=$1",
+            self.schema
+        ))
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+    pub async fn source(&self, id: &str) -> Result<Value> {
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT to_jsonb(s) FROM {}.search_sources s WHERE source_id=$1",
+            self.schema
+        ))
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+    pub async fn fail_search(&self, task: i64, token: Uuid, reason: &str) -> Result<bool> {
+        self.permit(Country::KR, Operation::Discover)?;
+        Ok(
+            sqlx::query_scalar(&format!("SELECT {}.fail_search($1,$2,$3)", self.schema))
+                .bind(task)
+                .bind(token)
+                .bind(reason)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+    pub async fn partial_search(
+        &self,
+        task: i64,
+        token: Uuid,
+        items: &Value,
+        reason: &str,
+        payload: &Value,
+    ) -> Result<String> {
+        self.permit(Country::KR, Operation::Discover)?;
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT {}.record_partial_search($1,$2,$3,$4,$5)",
+            self.schema
+        ))
+        .bind(task)
+        .bind(token)
+        .bind(items)
+        .bind(reason)
+        .bind(payload)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+    pub async fn start_daily(&self, id: &str, date: &str, weekday: i16) -> Result<()> {
+        self.permit(Country::KR, Operation::Discover)?;
+        let _: i32 = sqlx::query_scalar(&format!(
+            "SELECT {}.start_search_run($1,'KR',$2::date,$3,'shadow')",
+            self.schema
+        ))
+        .bind(id)
+        .bind(date)
+        .bind(weekday)
+        .fetch_one(&self.pool)
+        .await?;
+        for source in &self.profile.sources {
+            if source.country == Country::KR
+                && (source.weekday == 0 || source.weekday == weekday as u8)
+            {
+                let _: bool = sqlx::query_scalar(&format!(
+                    "SELECT {}.register_run_source($1,$2,$3,$4,$5,$6)",
+                    self.schema
+                ))
+                .bind(id)
+                .bind(&source.id)
+                .bind(&source.label)
+                .bind(&source.entry_point)
+                .bind(&source.entry_kind)
+                .bind(&source.lane)
+                .fetch_one(&self.pool)
+                .await?;
+            }
+        }
+        Ok(())
+    }
     pub async fn preflight(&self) -> Result<Value> {
         let mut hashes = Vec::new();
         let mut template = Value::Null;
@@ -61,6 +346,13 @@ impl Archive {
             .await
             .context("contract lookup failed")?;
             pin.verify(&body)?;
+            if pin.version == self.profile.contract.version {
+                ensure!(
+                    body.contains(&self.profile.project_ref)
+                        && body.contains(self.schema.trim_matches('"')),
+                    "contract project/schema scope mismatch"
+                );
+            }
             hashes.push(crate::engine::hash(&body));
             if pin.version == self.profile.template.version {
                 template = serde_json::from_str(&body)?;
@@ -91,15 +383,11 @@ impl Archive {
         }
         let generated:Option<String>=sqlx::query_scalar("SELECT generation_expression FROM information_schema.columns WHERE table_schema=$1 AND table_name='candidate_scores' AND column_name='fit_score'").bind(self.schema.trim_matches('"')).fetch_one(&self.pool).await?;
         ensure!(
-            generated.as_ref().is_some_and(|s| [
-                "technical",
-                "qualification",
-                "career",
-                "brand_or_region",
-                "conditions"
-            ]
-            .iter()
-            .all(|c| s.contains(c))),
+            generated.as_ref().is_some_and(|s| s
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '(' && *c != ')')
+                .collect::<String>()
+                == "technical+qualification+career+brand_or_region+conditions"),
             "score formula capability unavailable"
         );
         Ok(
@@ -126,9 +414,19 @@ impl Archive {
         Ok(())
     }
     pub async fn snapshot(&self) -> Result<Value> {
-        let queues=sqlx::query(&format!("SELECT country,state,count(*)::bigint AS count FROM {}.verification_queue GROUP BY country,state",self.schema)).fetch_all(&self.pool).await?;
+        let queues=sqlx::query(&format!("SELECT country,state,count(*)::bigint AS count FROM {}.verification_queue WHERE country='KR' OR $1 GROUP BY country,state",self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
         let counts:Vec<Value>=queues.into_iter().filter(|r|self.profile.role==Role::Weekly || r.get::<String,_>("country")=="KR").map(|r|json!({"country":r.get::<String,_>("country"),"state":r.get::<String,_>("state"),"count":r.get::<i64,_>("count")})).collect();
-        Ok(json!({"verification":counts}))
+        let search:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('country',country,'state',state,'count',count(*),'next_retry',min(retry_after),'lease_until',min(lease_until)) FROM {}.search_queue WHERE country='KR' OR $1 GROUP BY country,state",self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
+        let resume:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('task_id',task_id,'source_id',source_id,'cursor',cursor,'state',state,'next_eligible_at',case when state='leased' then lease_until else retry_after end) FROM {}.search_queue WHERE state<>'done' AND (country='KR' OR $1) ORDER BY retry_after,task_id LIMIT 20",self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
+        Ok(json!({"verification":counts,"search":search,"resume":resume}))
+    }
+    pub async fn daily_complete(&self) -> Result<bool> {
+        let clear:bool=sqlx::query_scalar(&format!("SELECT NOT EXISTS(SELECT 1 FROM {}.search_queue WHERE country='KR' AND state<>'done') AND NOT EXISTS(SELECT 1 FROM {}.verification_queue WHERE country='KR' AND state<>'verified')",self.schema,self.schema)).fetch_one(&self.pool).await?;
+        let Some(preparation) = self.preparation().await? else {
+            return Ok(false);
+        };
+        let pending:bool=sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {}.candidate_scores WHERE run_id=$1 AND country='KR' AND assessed_at IS NULL)",self.schema)).bind(preparation["run_id"].as_str()).fetch_one(&self.pool).await?;
+        Ok(clear && !pending)
     }
     pub async fn claim_verification(&self, country: Country) -> Result<Option<Value>> {
         self.permit(country, Operation::Verify)?;
@@ -195,7 +493,11 @@ impl Archive {
         .bind(country.as_str())
         .bind(key)
         .bind(token)
-        .bind(&batch)
+        .bind(if reason.is_some() {
+            None
+        } else {
+            batch.as_deref()
+        })
         .bind(reason)
         .fetch_one(&mut *tx)
         .await?;
@@ -206,17 +508,17 @@ impl Archive {
         tx.commit().await?;
         Ok(batch)
     }
-    pub async fn commit_page(
-        &self,
-        country: Country,
-        task: i64,
-        token: Uuid,
-        items: Value,
-        observed: i32,
-        next: Option<&str>,
-        terminal: Option<&str>,
-        payload: Value,
-    ) -> Result<String> {
+    pub async fn commit_page(&self, page: PageCommit<'_>) -> Result<String> {
+        let PageCommit {
+            country,
+            task,
+            token,
+            items,
+            observed,
+            next,
+            terminal,
+            payload,
+        } = page;
         self.permit(country, Operation::Discover)?;
         ensure!(
             items
@@ -241,6 +543,15 @@ impl Archive {
     }
     pub async fn preparation(&self) -> Result<Option<Value>> {
         Ok(sqlx::query_scalar(&format!("SELECT to_jsonb(r) FROM {}.ranking_runs r WHERE finalized_at IS NULL AND mode='weekly' ORDER BY created_at DESC,run_id LIMIT 1",self.schema)).fetch_optional(&self.pool).await?)
+    }
+    pub async fn preparation_by_id(&self, id: &str) -> Result<Option<Value>> {
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT to_jsonb(r) FROM {}.ranking_runs r WHERE run_id=$1",
+            self.schema
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?)
     }
     pub async fn seed(&self, id: &str, date: &str) -> Result<i32> {
         self.permit(Country::KR, Operation::Prepare)?;
@@ -270,6 +581,9 @@ impl Archive {
         .fetch_all(&self.pool)
         .await?;
         Ok(json!(rows))
+    }
+    pub async fn additional_candidates(&self, id: &str) -> Result<Vec<Value>> {
+        Ok(sqlx::query_scalar(&format!("SELECT DISTINCT ON(s.country,s.canonical_identity) to_jsonb(s) FROM {s}.candidate_scores s WHERE s.run_id=$1 AND s.assessed_at IS NOT NULL AND s.scope_eligible AND s.fit_score>=60 AND s.technical>=20 AND s.eligibility<>'ineligible' AND s.grade<>'V5' AND s.exclusion_reason IS NULL AND s.posting_url LIKE 'https://%' AND NOT EXISTS(SELECT 1 FROM {s}.ranking_results r JOIN {s}.candidate_scores t ON t.run_id=r.run_id AND t.country=r.country AND t.job_key=r.job_key WHERE r.run_id=s.run_id AND t.country=s.country AND t.canonical_identity=s.canonical_identity) ORDER BY s.country,s.canonical_identity,s.fit_score DESC,s.job_key",s=self.schema)).bind(id).fetch_all(&self.pool).await?)
     }
     pub async fn validate_manifest(&self, id: &str, manifest: &Value) -> Result<bool> {
         Ok(sqlx::query_scalar(&format!(

@@ -87,6 +87,140 @@ impl Server {
 }
 
 #[test]
+fn job_api_preserves_partial_runs_and_protects_session_connections() {
+    let server = Server::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let base = format!("http://127.0.0.1:{}", server.port);
+        let cfg: Value = client
+            .get(format!("{base}/api/job-research/connections"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cfg["database"]["configured"], false);
+        let csrf = cfg["csrf"].as_str().unwrap();
+        let path = format!("{base}/api/job-research/runs");
+        assert_eq!(
+            client
+                .post(&path)
+                .json(&json!({"role":"kr_daily"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+        assert_eq!(
+            client
+                .post(&path)
+                .header("X-ResearchOps-CSRF", csrf)
+                .header("Origin", "https://untrusted.example")
+                .json(&json!({"role":"kr_daily"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+        assert_eq!(
+            client
+                .post(&path)
+                .header("X-ResearchOps-CSRF", csrf)
+                .json(&json!({"role":"kr_daily","unknown":true}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            422
+        );
+        let run: Value = client
+            .post(&path)
+            .header("X-ResearchOps-CSRF", csrf)
+            .json(&json!({"role":"kr_daily"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = run["id"].as_str().unwrap();
+        let response = client
+            .post(format!("{base}/api/job-research/runs/{id}/execute"))
+            .header("X-ResearchOps-CSRF", csrf)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 202);
+        let mut observed = Value::Null;
+        for _ in 0..40 {
+            observed = client
+                .get(format!("{base}/api/job-research/runs/{id}"))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if observed["session"]["status"] != "running" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(observed["status"], "PARTIAL");
+        assert_eq!(
+            observed["session"]["diagnostic"]["error"],
+            "database_connection_missing"
+        );
+        let canary = "private-search-token-canary";
+        assert!(client
+            .put(format!("{base}/api/job-research/connections/search"))
+            .header("X-ResearchOps-CSRF", csrf)
+            .json(&json!({"key":canary}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success());
+        let body = client
+            .get(format!("{base}/api/job-research/connections"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!body.contains(canary));
+        assert!(
+            client
+                .get(format!("{base}/jobs"))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+                .contains("Follow the evidence.")
+                || client
+                    .get(format!("{base}/jobs"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap()
+                    .contains("FOLLOW THE EVIDENCE.")
+        );
+    });
+}
+
+#[test]
 fn dashboard_api_runs_research_and_exports_the_gap() {
     let server = Server::start();
     let (status, page) = server.request("GET", "/", "text/plain", "");

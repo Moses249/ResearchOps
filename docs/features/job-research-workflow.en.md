@@ -116,8 +116,8 @@ New modules are proposed paths. Split files within these boundaries as needed; u
 | `src/job_research/{report,delivery,api}.rs` | Pinned rendering, body manifest, Gmail/outbox, job handlers |
 | `src/{lib,web,execution,provider,main}.rs` | Registration, router/state, shared diagnostic/budget utilities, model inputs, CLI |
 | `src/{engine,contracts,checkpoints}.rs` | Read existing schema/policy/preservation boundaries; only additive local migration changes as needed |
-| `web/{index.html,app.js,job-research.js,i18n.js}` | Preserve branding; job screens, connections, actual report, shared translation keys; register JS routes |
-| `tests/{job_policy,job_workflow,job_report,job_delivery,job_http}.rs`, `tests/fixtures/job_research/` | AC/fault tests with synthetic personal data/templates |
+| `web/{index.html,app.js,job-research.html,job-research.js,i18n.js}` | Preserve branding; dedicated job entry, connections, actual report, shared translation keys; register HTML/JS routes |
+| `tests/{job_policy,job_workflow,job_report,job_delivery,job_postgres,job_http}.rs`, `tests/fixtures/job_research/` | AC/fault tests with synthetic personal data/templates |
 | `tests/{execution_contract,http,migration}.rs` | Existing execution/API/additive-migration regression checks |
 | `Cargo.toml`, `Cargo.lock`, `.gitignore` | Database/HTML/OAuth/MIME dependencies and private-file exclusions |
 | `.github/workflows/job-research.yml` | Integration CI with isolated PostgreSQL service |

@@ -42,6 +42,22 @@ pub fn assess(a: &Assessment, body: &str, now: i64) -> Result<Verdict> {
             "V1 requires observed body and application verification"
         );
     }
+    if a.evidence_grade == EvidenceGrade::V5 {
+        ensure!(
+            [
+                "no longer accepting",
+                "position has been filled",
+                "job is closed",
+                "채용이 마감",
+                "모집이 마감",
+                "공고가 마감",
+                "더 이상 지원"
+            ]
+            .iter()
+            .any(|s| a.quote.to_lowercase().contains(s)),
+            "V5 requires explicit observed closure wording"
+        );
+    }
     if matches!(a.evidence_grade, EvidenceGrade::V2 | EvidenceGrade::V3) {
         ensure!(
             a.corroborated_at
@@ -50,6 +66,13 @@ pub fn assess(a: &Assessment, body: &str, now: i64) -> Result<Verdict> {
         );
     }
     if a.work_track == WorkTrack::Remote && a.remote_status == RemoteStatus::Confirmed {
+        ensure!(
+            matches!(
+                a.remote_scope.as_deref(),
+                Some("Korea" | "APAC" | "Worldwide")
+            ),
+            "confirmed remote scope required"
+        );
         ensure!(
             !a.remote_evidence.trim().is_empty() && body.contains(&a.remote_evidence),
             "remote residence proof required"
@@ -67,7 +90,8 @@ pub fn assess(a: &Assessment, body: &str, now: i64) -> Result<Verdict> {
     let waiting = a.country == Country::KR
         && (a.work_track == WorkTrack::Unknown
             || a.work_track == WorkTrack::Remote && a.remote_status != RemoteStatus::Confirmed);
-    let excluded = a.exclusion_reason.is_some()
+    let excluded = !a.scope_eligible
+        || a.exclusion_reason.is_some()
         || a.eligibility == Eligibility::Ineligible
         || a.evidence_grade == EvidenceGrade::V5
         || fit_score < 60
@@ -107,3 +131,17 @@ pub fn prefer_today(turn: usize) -> bool {
 pub const SECTION_ORDER: [&str; 12] = [
     "1", "2", "6", "6-A", "7", "3", "3-A", "3-B", "4", "5", "5-A", "8",
 ];
+#[derive(Default)]
+pub struct LaneRotation {
+    empty: [bool; 4],
+}
+impl LaneRotation {
+    pub fn observe(&mut self, lane: usize, worked: bool) -> bool {
+        if worked {
+            self.empty = [false; 4];
+        } else {
+            self.empty[lane % 4] = true;
+        }
+        self.empty.iter().all(|v| *v)
+    }
+}

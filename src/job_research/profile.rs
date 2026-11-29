@@ -49,6 +49,8 @@ pub struct SourceDefinition {
     pub entry_point: String,
     pub entry_kind: String,
     pub allowed_hosts: Vec<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -57,9 +59,13 @@ pub struct JobProfile {
     pub id: String,
     pub version: String,
     pub role: Role,
+    pub project_ref: String,
+    pub schema: String,
     pub contract: Pin,
     pub template: Pin,
     pub sources: Vec<SourceDefinition>,
+    #[serde(default)]
+    pub market_sources: Vec<SourceDefinition>,
     pub target_roles: Vec<String>,
     pub excluded_employers: Vec<String>,
     pub personal_context: String,
@@ -71,7 +77,27 @@ pub struct JobProfile {
     pub allow_delivery: bool,
 }
 impl JobProfile {
+    pub fn fingerprint(&self, config: &DatabaseConfig) -> Result<String> {
+        let u = reqwest::Url::parse(&config.url)?;
+        Ok(crate::engine::hash(&serde_json::json!({"profile":self,"database":{"host":u.host_str(),"port":u.port_or_known_default(),"database":u.path(),"schema":config.schema}}).to_string()))
+    }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.project_ref.len() == 20
+                && self
+                    .project_ref
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "private project scope required"
+        );
+        quoted_schema(&self.schema)?;
+        ensure!(
+            self.personal_context.len() <= 20_000
+                && self.target_roles.len() <= 100
+                && self.excluded_employers.len() <= 200
+                && self.market_sources.len() <= 15,
+            "profile size limit exceeded"
+        );
         ensure!(
             !self.id.is_empty() && self.id.len() <= 100 && !self.version.is_empty(),
             "invalid profile identity"
@@ -88,7 +114,7 @@ impl JobProfile {
         );
         for s in &self.sources {
             ensure!(
-                (1..=7).contains(&s.weekday) && matches!(s.lane.as_str(), "discovery" | "audit"),
+                (0..=7).contains(&s.weekday) && matches!(s.lane.as_str(), "discovery" | "audit"),
                 "invalid source schedule"
             );
             ensure!(

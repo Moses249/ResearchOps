@@ -116,8 +116,8 @@
 | `src/job_research/{report,delivery,api}.rs` | pinned renderer·본문 manifest·Gmail/outbox·채용 전용 handler |
 | `src/{lib,web,execution,provider,main}.rs` | 모듈 등록·router/state·진단/예산 재사용·모델 입력·CLI 진입점 |
 | `src/{engine,contracts,checkpoints}.rs` | 기존 스키마/판정/보존 경계 읽기; 필요한 부가 migration만 추가하고 기존 정책 의미 유지 |
-| `web/{index.html,app.js,job-research.js,i18n.js}` | 기존 브랜드 유지, 채용 화면·연결·실제 보고서·번역 사전; 새 JS route 등록 |
-| `tests/{job_policy,job_workflow,job_report,job_delivery,job_http}.rs`, `tests/fixtures/job_research/` | AC/장애/회귀 검증. fixture는 합성 개인정보와 합성 템플릿만 사용 |
+| `web/{index.html,app.js,job-research.html,job-research.js,i18n.js}` | 기존 브랜드 유지, 채용 전용 진입 화면·연결·실제 보고서·번역 사전; 새 HTML/JS route 등록 |
+| `tests/{job_policy,job_workflow,job_report,job_delivery,job_postgres,job_http}.rs`, `tests/fixtures/job_research/` | AC/장애/회귀 검증. fixture는 합성 개인정보와 합성 템플릿만 사용 |
 | `tests/{execution_contract,http,migration}.rs` | 기존 실행·API·부가 migration 회귀 검사 |
 | `Cargo.toml`, `Cargo.lock`, `.gitignore` | DB/HTML/OAuth/MIME 의존성, 비공개 프로필/임시 산출물 제외 |
 | `.github/workflows/job-research.yml` | 격리 PostgreSQL service를 사용하는 integration CI |

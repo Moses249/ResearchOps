@@ -105,6 +105,8 @@ impl Provider {
         input: &Value,
         timeout: Duration,
     ) -> Result<Value> {
+        crate::job_research::sources::request_permit()?;
+        let timeout = timeout.min(crate::job_research::sources::request_timeout()?);
         let model = if verifier {
             &self.config.verifier_model
         } else {

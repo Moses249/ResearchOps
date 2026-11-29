@@ -6,3 +6,4 @@
 *.db-shm
 *.db-wal
 /private/
+*.jobs.lock

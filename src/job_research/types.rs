@@ -65,6 +65,11 @@ pub enum RemoteStatus {
 #[serde(deny_unknown_fields)]
 pub struct Assessment {
     pub country: Country,
+    pub company: String,
+    pub title: String,
+    pub scope_eligible: bool,
+    pub entry_eligible: bool,
+    pub remote_scope: Option<String>,
     pub evidence_grade: EvidenceGrade,
     pub eligibility: Eligibility,
     pub work_track: WorkTrack,
