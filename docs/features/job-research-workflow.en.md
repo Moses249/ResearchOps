@@ -1,4 +1,4 @@
-> **phase:** planning · owner @Moses249 · release unassigned
+> **phase:** design · owner @Moses249 · release unassigned
 
 # Job research workflow
 
@@ -89,7 +89,140 @@ Ordering expresses dependencies, not delivery-time promises. Populate AC-tagged 
 
 ## Design
 
-Pending Plan approval. A separate Design checkpoint will cover the date conflict resolution and actual connection privileges.
+### Decisions
+
+Follow the adapter, SQL authority, readback, and completion boundaries in [Project Design](../project/Design.en.md). Preserve document-research APIs and their SQLite queue. Implement job research as a typed domain with an external PostgreSQL adapter. Do not parse private operational prose as the existing JSON `Policy`: map pinned external contract versions to reviewed typed policies, never arbitrary SQL or executable instructions.
+
+| Area | Choice and rationale | Rejected alternative |
+| --- | --- | --- |
+| Database | `sqlx` PostgreSQL with Tokio/rustls, prepared queries, explicit transactions; lock a supported stable version/TLS feature during implementation. Pool maximum 4, connection/statement timeouts | Separate REST calls cannot guarantee atomic append plus verification finish |
+| Search | `reqwest` Brave Web Search plus official ATS/API/HTML adapters. Search discovers postings and every returned result enters a manifest | Snippets do not prove posting body, application availability, or residence eligibility |
+| Extraction/review | Existing OpenAI-compatible Provider with independent researcher/verifier inputs, responses, and citations; Rust checks structure, source spans, policy, and scores | Model-generated SQL/completion statements/hiring probabilities are not evidence |
+| HTML | `scraper` for source/report DOM parsing. Assemble literal pinned fragments without DOM reserialization | Newly recreated styling or regex-only manifest checks |
+| Gmail | Installed-app OAuth PKCE/state/loopback callback; `reqwest` Gmail API; `base64`/`mailparse` for multipart MIME composition/readback | SMTP acknowledgement cannot replace Sent verification |
+| Secrets | Server-session memory, optional environment injection; reconnect after restart. Return only configured/tested/capability information | No secrets in localStorage, SQLite, Git, or recovery diagnostics |
+
+References: [SQLx](https://docs.rs/sqlx/latest/sqlx/), [Brave Web Search](https://api-dashboard.search.brave.com/app/documentation/web-search/get-started), [scraper](https://docs.rs/scraper/latest/scraper/), [Google installed-app OAuth](https://developers.google.com/identity/protocols/oauth2/native-app), [Gmail sending](https://developers.google.com/workspace/gmail/api/guides/sending), [Gmail raw format](https://developers.google.com/workspace/gmail/api/reference/rest/v1/Format). Search pagination does not establish coverage beyond returned pages. For JavaScript-only/login-blocked pages, try official APIs/alternative official routes and record access limitations. General browser automation is outside this feature.
+
+### Impact: implementation entry file set
+
+New modules are proposed paths. Split files within these boundaries as needed; update this table before expanding beyond them.
+
+| Files | Responsibility |
+| --- | --- |
+| `src/job_research/{mod,types,profile,policy}.rs` | Domain types, private profiles, versioned contract mapping, role capabilities |
+| `src/job_research/{postgres,coordinator,journal}.rs` | Bound SQL/existing functions, interleaving, status snapshots, supplemental SQLite journal |
+| `src/job_research/{sources,assessment,ranking,market}.rs` | Search/source adapters, independent audit, grades/scores, priority verification, official market data |
+| `src/job_research/{report,delivery,api}.rs` | Pinned rendering, body manifest, Gmail/outbox, job handlers |
+| `src/{lib,web,execution,provider,main}.rs` | Registration, router/state, shared diagnostic/budget utilities, model inputs, CLI |
+| `src/{engine,contracts,checkpoints}.rs` | Read existing schema/policy/preservation boundaries; only additive local migration changes as needed |
+| `web/{index.html,app.js,job-research.js,i18n.js}` | Preserve branding; job screens, connections, actual report, shared translation keys; register JS routes |
+| `tests/{job_policy,job_workflow,job_report,job_delivery,job_http}.rs`, `tests/fixtures/job_research/` | AC/fault tests with synthetic personal data/templates |
+| `tests/{execution_contract,http,migration}.rs` | Existing execution/API/additive-migration regression checks |
+| `Cargo.toml`, `Cargo.lock`, `.gitignore` | Database/HTML/OAuth/MIME dependencies and private-file exclusions |
+| `.github/workflows/job-research.yml` | Integration CI with isolated PostgreSQL service |
+| `README.md`, `docs/{README,architecture}.md`, `docs/integrations/job-research{,.en}.md`, `docs/features/job-research-workflow{,.en}.md`, `docs/project/Glossary{,.en}.md` | Connection/permission/recovery guidance, bilingual specification and verification |
+
+### State, data, and authority
+
+- `JobProfile`: ID/version, KR-daily/weekly role, permitted sources/weekdays/lanes, private personal criteria, database reference/allowed schema, contract/template pins, recipient allowlist, budgets. Publish only secret-free shape examples. Read private profile server-side; do not return its body to the browser.
+- `JobRunRef`: application run ID, remote search/preparation ID, `seed_as_of`, `report_as_of`, role, contract/template SHA-256 snapshots. Convert UTC observations explicitly to KST. Never replace the seed date with the reporting date.
+- `Observation`: source/country/Req identity/direct URL/fetched time/raw hash/source spans/access outcome/page cursor. Remote archive owns history; temporary bounded downloads remain in memory and outside public Git.
+- `Assessment`: source-batch-linked `evidence_grade=V1..V5`, separate `fit_band=S..D`, component scores/reasons, eligibility/work track/Korean-residence evidence/deadline. Explicitly map database `grade` to evidence grade. Inspect generated `fit_score` metadata/formula during preflight; block persistence/finalization if it disagrees with Rust calculation.
+- Remote SQL owns queues, leases, archive, current assessments, priority evidence, and finalized rankings. Add local `job_runs`, `job_sessions`, `job_events`, `job_artifacts`, `job_delivery_intents`, and `job_delivery_events` for UI correlation, diagnostics, artifacts, and delivery intent. Do not mirror the remote task queue. Preserve existing research tables and published migrations.
+- `ReportArtifact`: run/dates, hashes of ordered batch/assessment/ranking inputs and market snapshots, template hash, HTML/plain bytes, extracted manifests, gate outcomes, generation time. Preserve old artifacts and mark them stale when inputs change.
+- Business states: `IN_PROGRESS/PARTIAL/COMPLETE`; report: `draft/blocked/ready/stale`; delivery: `prepared/sending/sent_unconfirmed/verified/failed`. Preview/model approval/202/send API success does not establish COMPLETE. Daily completion concerns its contracted scope, never the entire web. Weekly COMPLETE also requires contracted delivery evidence.
+- No distributed transaction between local/remote databases. Recover a remote commit followed by local failure through task/batch readback. Before sending, require both local intent and remote REPORT preparation records and their readbacks; either failure blocks send.
+
+### Coordination, independent review, and retries
+
+1. **Preflight:** validate connection generation/profile/pins; inspect contracts/templates/function/column capabilities read-only; check role permissions; inspect unfinished work, leases, and missing readbacks. Connection tests use SELECT/HTTP reads/OAuth account checks, never claim/send. Operational capability requires separate explicit activation.
+2. **Scheduling:** implement the default 60% today/40% unfinished as three/two selections per five, falling back when one category has no eligible work. Prefer older unfinished work within lanes; round-robin eligible lanes to avoid starvation. Register sources/recover only within role scope. Existing SQL decides audit eligibility; expose the remaining wait.
+3. **Discovery/audit:** freeze actual returned pages before classification. Match manifest candidate/exclusion counts to observed items. Use atomic page functions, partial-observation functions, or no-observation failure functions accordingly. Map the original seven-day rotation and separate remote paths in the private registry. Give audit distinct search paths and use historical timelines for omission categories.
+4. **Verification:** valid lease → official same-Req body/application evidence → structured researcher proposal → independent verifier review of source spans/missing conditions → Rust policy checks. Rejection returns reasons and cited fields to the same task. Allow at most two model revisions, then persist unknown/blocked. Append and finish share a transaction; false finish rolls back. Do not hold write transactions across network requests.
+5. **Assessment/weekly:** new batches invoke existing seed with the original identity/date to reset stale assessments/priority checks. Component maxima are KR 35/25/20/10/10 and CA 35/30/15/5/15 with cited reasons. Fit bands: S≥90/A≥80/B≥70/C≥60/D<60. Classify ineligible/excluded/remote-unknown candidates explicitly; complete assessment before priority and actual LinkedIn attempts. Preserve display/private/unavailable outcomes without equating displays to completed applications. SELECT finalized results independently.
+6. **Limits/stops:** request timeout 30s, connect 10s; source/search responses at most 2MB each, model 1MB; session default 900s/maximum 3600s; batch default 20/maximum 100; total network requests 200/session; two model revisions. Bound requests by remaining budget/lease with a 5s persistence reserve; do not invent lease extensions. Retry 429/transient HTTP at most twice with backoff/Retry-After. Retry transient SQL at most twice only after confirmed rollback. Never blindly replay uncertain commits/sends. Work other eligible tasks during waits; otherwise preserve PARTIAL with exact next eligibility.
+
+### Reports and date compatibility
+
+The market registry specifies official URL/API, series ID, units, seasonal adjustment, publication/reference periods, and fetched time per section. Do not substitute unrelated metrics for Korean new job openings or Canadian seasonally adjusted unemployment. NOC 21231/21222/21211 require three rows per Calgary/Vancouver/Toronto plus two other region/occupation rows, preserving outlook periods. Official-source failure leaves visible missing data in a draft and blocks readiness. Include only observed news/future events and record insufficient coverage.
+
+Render typed data into the fixed 12 sections. Validate actual private fragment keys/allowed placeholders and reject unknown slots. Escape inserted content and permit HTTPS links only; preserve fragment bytes. Parse generated HTML DOM and generated plain text independently for section order, four direction rows, and top identity/rank/recommendation. Never copy expected database values into the observed manifest or add unapproved hidden markers. Check contracted styles/widths/fonts and 90KB UTF-8. Perform actual 1280px desktop/390px mobile rendering during QA; distinguish real pinned-template checks from synthetic fixture checks.
+
+**Date choice:** never recreate/rename preparation or UPDATE `ranking_runs.as_of`. Same-day preparation uses the existing validator. Older preparation resumes/assesses using its original ID/date and permits draft reading, but blocks readiness/send with `report_date_interface_unavailable`. An application-only `report_as_of` cannot establish database validation.
+
+**Separate operational proposal:** introduce a versioned validation interface accepting an explicit reporting date and immutable preparation identity, preserving contract/template versions, latest assessment, actual manifests, duplicate keys, and existing gates. This feature implements capability detection/blocking; it does not install that interface in production. Cross-date end-to-end delivery remains incomplete until this dependency is resolved; a blocker never counts as a completed report.
+
+### Delivery contract
+
+Start Google OAuth only from the user's connection action. Keep PKCE verifier/state in server memory with short TTL, single use, and validated loopback callback. Separate read/send capability, requesting `gmail.readonly` and `gmail.send`; keep refresh/access tokens in session memory. Verify the account against the private allowlist using profile lookup. Reject cross-origin setting/execution POSTs with Host/origin checks and server-issued CSRF tokens; isolate the OAuth callback under state validation.
+
+Use artifact hash+report date+allowed recipient scope as a duplicate key; enforce unique local intent and compare-and-set transitions. Search Sent by subject/date, then compare actual content. Require local intent plus remote REPORT preparation/readback before send. Recheck freshness, permissions, dates, and manifest immediately before sending. Compose multipart/alternative HTML/plain text and reject unauthorized To/Cc/Bcc.
+
+After sending, fetch actual message ID and verify Sent label, From/To/Cc/Bcc, subject, decoded HTML/plain text, F1, and top postings. Missing required fields, including unverifiable Bcc, leave delivery unverified. Compare decoded content hashes and extracted manifests after MIME transport decoding. Lost response/crash becomes `sent_unconfirmed`; query Sent first. A negative search alone never permits immediate resend; wait through propagation/read failures and require operator judgment plus duplicate checks for explicit retry. Append verified receipts to remote REPORT and local delivery events and read back both before verified status.
+
+### API and screens
+
+Preserve existing endpoints; add `/api/job-research`. Deny unknown input fields; errors use code/message/retryable/stage. Return sanitized capabilities/status only. Execution returns 202+session ID and uses GET polling. Duplicate start on the same run returns 409. After restart reconcile remote leases and local active sessions.
+
+| API | Purpose |
+| --- | --- |
+| `GET/PUT /connections/{kind}`, `POST /connections/{kind}/test` | DB/search/model/mail configuration/status/read-only test; DELETE disconnects |
+| `POST /oauth/google/start`, `GET /oauth/google/callback` | User-started OAuth and state-validated callback |
+| `GET /profiles`, `GET/POST /runs` | Sanitized presets/history and creation by preset ID |
+| `GET /runs/{id}`, `POST /runs/{id}/execute` | Stage/counts/gates/recovery and manual/resume execution |
+| `GET /runs/{id}/reports`, `GET /reports/{artifact}` | Preserved artifacts and actual HTML/plain download |
+| `POST /runs/{id}/improvements` | Typed verification requests from report gaps; no arbitrary SQL/URL execution |
+| `POST /reports/{artifact}/deliver`, `GET /reports/{artifact}/delivery` | Separately authorized delivery and observed receipt state |
+
+Serve report HTML separately with restrictive CSP and a sandbox iframe blocking scripts/forms/navigation. Use textContent for ordinary UI/external data. Initially show purpose and one 'Start research' action; switch to 'View progress' while running and 'Open report' when an actual artifact exists. Prioritize summary/postings/sources/evidence gaps; collapse SQL/agent logs. Use DB/search/model/mail connection cards and guide only currently needed connections. Share KO/EN dictionary keys with missing-translation checks and label/focus/aria-live/390px accessibility review. Do not translate the pinned report through UI dictionaries.
+
+### AC mapping and test strategy
+
+| AC | Design owner | Verification evidence |
+| --- | --- | --- |
+| 1 | Profile/Postgres preflight and report pins | Tampered/missing/unsupported-adapter fixtures; operational reads recorded separately |
+| 2 | Typed role/capability/API | Deny KR→CA, weekly finalize/send; KST boundaries |
+| 3 | Recovery/round robin | Fake clock, six-hour/active-lease/zero-claim/restart cases |
+| 4 | Source registry/page manifests | Seven-day rotation, remote query, counts/cursors/partial pages |
+| 5 | Atomic functions/journal | Isolated transaction rollback, stale lease, duplicate/lost responses |
+| 6 | Verification/audit/cited review | Same Req, rejected citations, false-finish rollback, historical omission categories |
+| 7 | Evidence/eligibility policy | V1–V5, 14-day boundary, access failure, unknown remote eligibility, confirmed rules |
+| 8 | Deterministic scoring/private profile | Weights/maxima/thresholds/ineligibility; no premature discovery filtering |
+| 9 | Seed/priority adapters | Batch invalidation, full assessment, priority sizes, LinkedIn states |
+| 10 | Ranking readback gates | Freshness, deduplication, short quotas, incomplete priority rejection |
+| 11 | Separate dates/capabilities | Immutable prior identity/date, same-day success, compatibility blocker |
+| 12 | Typed market data/section builder | Units/periods/official sources, missing data, NOC counts, actual events, three actions |
+| 13 | Literal renderer/DOM+text parser | Slots/tampering/mismatches/90KB/desktop-mobile rendering |
+| 14 | Gmail/outbox/REPORT receipts | Lost send response, duplicates, content/recipient mismatch, failed receipt readback |
+| 15 | Job UI/i18n | KO/EN state parity, actual artifact links, keyboard/mobile |
+| 16 | Budgets/secure client/diagnostics | Timeout/body limits/retry count, redaction, origin/CSRF/network boundary |
+| 17 | Tests and independent QA | AC evidence, fmt/clippy/test/conventions, operational limitations |
+
+Use synthetic source/template/Gmail services and isolated PostgreSQL, never production fixtures. Ordinary CI needs no external credentials; add an integration job with an ephemeral PostgreSQL service. Fresh independent read-only QA verifies every AC. Actual operational reads/writes/sends are tested only within their respective permissions and otherwise explicitly marked unperformed.
+
+### Operational risks
+
+Validate database TLS certificates and allowed schema identifiers. Schema names cannot be value-bound: validate then quote identifiers and bind all values. Never give source/model text SQL authority. Inspect existing role privileges without modifying RLS/grants. Source URLs require HTTPS, allowed hosts, public IPs, validated redirect hops, and actual connection-IP checks against private/loopback/DNS rebinding. Domain changes require private registry updates. Do not bypass login/access blocks.
+
+Diagnostics record task/batch/session IDs, actual counts, stages/gates, retries, delays, and cursors while redacting secrets from SQL parameters. Preserve ignored local recovery files on database failure. Rollback stops new work/delivery and returns to the previous binary without deleting remote history. Back up/reopen-check additive local migrations. Track PR #3 dependency, missing runtime credentials, cross-date validator conflict, and official-source access limitations separately.
+
+### Proposed tasks
+
+After Design approval, transfer these to the issue's live checkboxes in this implementation order.
+
+| Task | Reviewable output | ACs |
+| --- | --- | --- |
+| T1 | Typed domain/private profile, role/pin/capability preflight, sanitized connection status | 1, 2, 16 |
+| T2 | Postgres functions/transactions/readback, supplemental local journal, date compatibility | 3, 5, 6, 11, 16 |
+| T3 | Brave/official sources, weekday registry, manifests, independent audit, interleaving | 3, 4, 6 |
+| T4 | Source-based researcher/verifier, bounded revisions, eligibility/remote/scoring | 6, 7, 8 |
+| T5 | Stale seed/priority/LinkedIn, full assessment, finalized-ranking readback | 9, 10, 11 |
+| T6 | Official market snapshots, 12-section contract, missing-data gates | 12 |
+| T7 | Pinned-fragment renderer, HTML/plain parsing, manifest/size/freshness gates | 1, 10, 12, 13 |
+| T8 | OAuth/Gmail/outbox, deduplication, uncertain-response recovery, REPORT receipt | 14, 16 |
+| T9 | Async API/CLI, branded KO/EN screens, actual report, evidence improvement | 2, 15, 16 |
+| T10 | Isolated DB/HTTP/Gmail fault tests, regression/CI, rendering, independent QA, bilingual operating guide | 1–17 |
 
 ## Verification
 
@@ -97,4 +230,4 @@ Not implemented. Metadata inspection above does not establish operational comple
 
 ## Checkpoint record
 
-2026-11-29: drafted from the new request, private source requirements, and authorized read-only metadata inspection. Awaiting Plan approval; no Design/implementation approval is inferred.
+2026-11-29: maintainer @Moses249 approved the bilingual Plan at commit `11d3cd6` by replying '응 진행하자' to its checkpoint question. Advanced phase to design. The design and T1–T10 task proposal await review; implementation approval is not inferred.

@@ -1,4 +1,4 @@
-> **phase:** planning · owner @Moses249 · release unassigned
+> **phase:** design · owner @Moses249 · release unassigned
 
 # 일자리 리서치 워크플로
 
@@ -89,7 +89,140 @@
 
 ## Design
 
-Plan 승인 후 작성한다. 운영 날짜 충돌 해결안과 실제 연결 권한을 포함한 설계를 별도 체크포인트에서 확인한다.
+### 설계 결정
+
+이 기능은 [Project Design](../project/Design.md)의 adapter·SQL 원장·readback·완료 판정 경계를 따른다. 기존 문서 입력 리서치 API와 SQLite 작업 큐는 유지하고, 채용 업무는 별도 typed domain과 외부 PostgreSQL adapter로 연결한다. 기존 `Policy`의 JSON 구조에 비공개 운영 계약 본문을 억지로 파싱하지 않는다. 외부 계약은 버전/pin과 검토된 정책 매핑으로 해석하며 임의 SQL·실행 지시로 취급하지 않는다.
+
+| 선택 | 결정과 이유 | 배제한 대안 |
+| --- | --- | --- |
+| 운영 DB | `sqlx` PostgreSQL + Tokio + rustls, prepared query 및 명시적 transaction. 지원되는 안정 버전과 TLS feature를 구현 시 lock한다. pool 최대 4, 연결/statement timeout 적용 | REST 개별 호출은 append와 finish의 단일 transaction을 보장하지 못하므로 핵심 쓰기 경로로 사용하지 않음 |
+| 검색 | `reqwest`로 Brave Web Search API와 공식 ATS/API/HTML source adapter를 연결. 검색 API는 발견용이며 각 반환 결과를 manifest에 분류 | 검색 snippet만으로 공고 본문/접수/원격 자격을 확정하지 않음 |
+| 근거 추출/검증 | 현재 OpenAI 호환 Provider를 사용하되 연구자와 검증자에 독립 입력/응답·근거 인용을 요구. 구조·인용 위치·정책·점수는 Rust에서 검사 | 모델이 작성한 SQL·완료 선언·지원 확률은 실행/검증 증거가 아님 |
+| HTML | `scraper`로 공식 본문과 생성 보고서 DOM을 파싱. pinned 문자열 조각은 renderer에서 원형 그대로 조립하고 파서로 재직렬화하지 않음 | 새 디자인이나 정규식만으로 본문 manifest를 검증하지 않음 |
+| Gmail | 설치형 OAuth PKCE/state/loopback callback, `reqwest` Gmail API, `base64`/`mailparse`로 multipart MIME 생성/읽기 | SMTP 응답만으로 전송함 확인을 대체하지 않음 |
+| 연결 비밀 | 서버 세션 메모리. 선택적으로 프로세스 환경에서 주입. 재시작 후 재연결 안내; UI에는 configured/tested/capability만 반환 | 비밀을 localStorage·SQLite·Git·진단 파일에 저장하지 않음 |
+
+근거: [SQLx](https://docs.rs/sqlx/latest/sqlx/), [Brave Web Search](https://api-dashboard.search.brave.com/app/documentation/web-search/get-started), [scraper](https://docs.rs/scraper/latest/scraper/), [Google 설치형 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app), [Gmail 전송](https://developers.google.com/workspace/gmail/api/guides/sending), [Gmail raw 형식](https://developers.google.com/workspace/gmail/api/reference/rest/v1/Format). 검색 API 자체가 반환한 페이지 밖의 소스 완전성을 보장하지 않는다. JavaScript 전용/로그인 차단 페이지는 공식 API/다른 공식 경로를 시도하고 실제 접근 한계를 남긴다. 이번 기능에 범용 브라우저 자동화는 추가하지 않는다.
+
+### Impact: 구현 시 먼저 읽을 파일 집합
+
+새 모듈은 예정 경로이며 필요한 세부 파일 분할은 이 경계 안에서 한다. 목록 밖 변경이 필요하면 먼저 영향 표를 갱신한다.
+
+| 파일/디렉터리 | 변경 책임 |
+| --- | --- |
+| `src/job_research/{mod,types,profile,policy}.rs` | 도메인 타입·비공개 프로필·버전된 계약 매핑·역할 capability |
+| `src/job_research/{postgres,coordinator,journal}.rs` | bound SQL·기존 함수·교차 실행·상태 snapshot·SQLite 부가 원장 |
+| `src/job_research/{sources,assessment,ranking,market}.rs` | 검색/원문·독립 감사·등급/점수·우선 검증·공식 시장 자료 |
+| `src/job_research/{report,delivery,api}.rs` | pinned renderer·본문 manifest·Gmail/outbox·채용 전용 handler |
+| `src/{lib,web,execution,provider,main}.rs` | 모듈 등록·router/state·진단/예산 재사용·모델 입력·CLI 진입점 |
+| `src/{engine,contracts,checkpoints}.rs` | 기존 스키마/판정/보존 경계 읽기; 필요한 부가 migration만 추가하고 기존 정책 의미 유지 |
+| `web/{index.html,app.js,job-research.js,i18n.js}` | 기존 브랜드 유지, 채용 화면·연결·실제 보고서·번역 사전; 새 JS route 등록 |
+| `tests/{job_policy,job_workflow,job_report,job_delivery,job_http}.rs`, `tests/fixtures/job_research/` | AC/장애/회귀 검증. fixture는 합성 개인정보와 합성 템플릿만 사용 |
+| `tests/{execution_contract,http,migration}.rs` | 기존 실행·API·부가 migration 회귀 검사 |
+| `Cargo.toml`, `Cargo.lock`, `.gitignore` | DB/HTML/OAuth/MIME 의존성, 비공개 프로필/임시 산출물 제외 |
+| `.github/workflows/job-research.yml` | 격리 PostgreSQL service를 사용하는 integration CI |
+| `README.md`, `docs/{README,architecture}.md`, `docs/integrations/job-research{,.en}.md`, `docs/features/job-research-workflow{,.en}.md`, `docs/project/Glossary{,.en}.md` | 실제 연결·권한·복구 안내, 한·영 설계·검증 기록 |
+
+### 상태·데이터와 원장
+
+- `JobProfile`: profile ID/version, 역할(KR daily/weekly), 허용 source 정의/요일/lane, 개인 평가 기준, 비공개 DB 연결 참조/허용 schema, 계약/template pin, 수신 허용 목록, 한도. 공개 repo에는 비밀 없는 형식 예시만 둔다. private profile은 서버에서 읽고 browser에 본문을 노출하지 않는다.
+- `JobRunRef`: app run ID, remote search/preparation run ID, `seed_as_of`, `report_as_of`, 역할, contract/template SHA-256 snapshot. 날짜는 UTC 관측 시각에서 명시적으로 KST 변환한다. seed 날짜와 reporting 날짜를 같은 필드로 덮어쓰지 않는다.
+- `Observation`: source/country/Req identity/직접 URL/획득 시각/raw body hash/원문 인용 위치/접근 상태/페이지 cursor. 외부 본문은 데이터다. 전체 이력은 remote archive, 임시 다운로드는 제한된 메모리, public Git에는 저장하지 않는다.
+- `Assessment`: source batch와 연결한 `evidence_grade=V1..V5`, 별도 `fit_band=S..D`, 점수 구성·근거·적격성·근무 track·한국 거주 원격 근거·마감. DB `grade`가 V 등급인 사실을 명시적으로 매핑한다. generated `fit_score` 존재 여부/계산식을 metadata preflight로 확인하고 Rust 계산과 불일치하면 저장/확정을 막는다.
+- 원격 큐·lease·원본·현재 평가·우선 검증·최종 순위는 기존 SQL이 원장이다. 로컬은 새로운 `job_runs`, `job_sessions`, `job_events`, `job_artifacts`, `job_delivery_intents`, `job_delivery_events` 부가 테이블로 앱 연결/진단/artifact/전달 의도를 기록한다. 원격 작업 큐를 SQLite로 복제하지 않는다. 기존 research 테이블과 published migration은 변경하지 않는다.
+- `ReportArtifact`: run/date, 정렬된 입력 batch/assessment/ranking 및 market snapshot hash, template hash, HTML/plain bytes, 추출 manifest, 각 gate 결과, 생성 시각. 입력 변경 시 기존 artifact는 보존하고 stale로 판정한다. 최근 실제 보고서가 있어도 stale 표시는 숨기지 않는다.
+- 상태: 업무 `IN_PROGRESS/PARTIAL/COMPLETE`, 보고서 `draft/blocked/ready/stale`, 전달 `prepared/sending/sent_unconfirmed/verified/failed`. preview 성공·모델 승인·HTTP 202·메일 API 응답만으로 COMPLETE를 만들지 않는다. 일일 완료는 계약상 당일 역할 범위에 대한 관측이고 웹 전체 완전성은 아니다. weekly COMPLETE는 보고서와 필요한 전달 증거까지 요구한다.
+- 로컬/원격 DB 사이에는 분산 transaction을 가정하지 않는다. 원격 커밋 후 로컬 기록이 실패하면 원격 task/batch ID를 먼저 조회해 복구한다. 발송 전에는 로컬 outbox와 원격 REPORT 준비 기록 각각을 readback하며, 둘 중 하나라도 실패하면 발송하지 않는다.
+
+### 실행·상호 검증·재시도
+
+1. **Preflight:** 연결 세대와 profile/pin 확인 → read-only contract/template/함수/column capability 검사 → 역할별 허용 작업 확인 → 원격 미완료/lease/readback 누락 조회. 연결 테스트는 SELECT/HTTP read/OAuth 계정 확인만 하며 claim/send를 하지 않는다. 운영 실행 capability는 별도 명시적으로 활성화해야 한다.
+2. **스케줄 선택:** 기본 오늘 60%/미완료 40%를 5회 선택마다 3:2로 배분하고 한쪽에 eligible work가 없으면 다른 쪽으로 넘긴다. lane 내부는 오래된 미완료 우선, 처리 가능한 lane은 round robin으로 굶기지 않는다. 오늘 source 등록과 회복은 역할 scope 안에서만 한다. 감사 eligibility는 DB 함수가 최종 판단하며 남은 대기 시간을 표시한다.
+3. **발견/감사:** source adapter가 반환한 실제 page를 먼저 고정한다. 후보/제외·관측/분류 수를 일치시키고 기존 원자 page 함수로 저장한다. 부분 관측은 partial 함수, 관측이 없으면 fail 함수. 일일 수집 요일 프로필은 원문의 7일 순환과 별도 원격 경로를 그대로 매핑한다. 감사 worker에는 발견 worker와 다른 탐색 경로를 주며 historical timeline으로 omission 유형을 검증한다.
+4. **검증:** 유효 lease로 claim → 공식 동일 Req 원문과 실제 지원 경로 수집 → 연구자가 구조화 근거 제안 → 별도 검증자가 원문 인용·누락 조건 검토 → Rust 정책 확인. 반려는 이유/근거 필드와 함께 해당 작업으로 돌아간다. 모델 수정은 최대 2회; 고갈 후 미확인/blocked로 저장한다. 원격 append와 finish는 한 transaction, false는 rollback. 외부 HTTP를 연 채 DB transaction을 유지하지 않는다.
+5. **평가/주간:** 새 batch가 있으면 기존 seed 함수를 원래 ID/날짜로 호출해 stale 평가/priority를 초기화한다. 점수 상한은 KR 35/25/20/10/10, CA 35/30/15/5/15이며 항목별 근거를 검증한다. fit band는 S≥90/A≥80/B≥70/C≥60/D<60. 부적격·제외·remote unknown을 먼저 구분하고 전체 후보 처리 후 기존 priority 함수와 실제 LinkedIn 시도를 수행한다. display/private/unavailable을 저장하며 지원자 수를 실제 지원 완료 수로 해석하지 않는다. 최종 SQL 결과를 별도 SELECT로 대조한다.
+6. **반복/정지:** 요청 30초/connect 10초, 원문/검색 응답 각각 최대 2MB, 모델 1MB, session 기본 900초/최대 3600초, batch 20/최대 100, network 총 200회/session, 모델 반려 수정 2회. 남은 예산/lease보다 요청 timeout을 짧게 제한하고 저장 여유 5초를 확보한다. DB 제공 lease를 임의로 늘리지 않는다. 429/일시 HTTP는 최대 2회 backoff와 Retry-After, SQL은 rollback이 확인된 transient만 최대 2회. commit 결과 불명·발송은 자동 replay하지 않는다. 긴 대기면 다른 작업을 처리하고 처리 불가 시 정확한 다음 eligible time으로 PARTIAL을 남긴다.
+
+### 보고서와 날짜 호환성
+
+시장 source registry는 각 section별 공식 URL/API·통계 series ID·단위·계절조정 여부·발표/기준 기간·가져온 시각을 가진다. 한국 신규구인인원과 캐나다 계절조정 실업률을 다른 지표로 대체하지 않는다. NOC 21231/21222/21211은 Calgary/Vancouver/Toronto별 3행씩과 별도 지역×직업 2행을 요구하며 전망 기간을 보존한다. 공식 접근이 실패하면 보고서 draft에 결측을 표시하고 ready gate를 막는다. 미래 일정/뉴스는 실제 확인된 수만 사용하며 횟수 부족도 사유를 기록한다.
+
+renderer는 고정 12 section을 typed data로 받는다. private template의 실제 fragment 키/허용 placeholder를 schema로 검증하고 예상 외 슬롯은 거절한다. 본문 슬롯을 HTML escape하고 허용된 HTTPS 링크만 삽입한다. HTML fragment는 그대로 보존한다. 생성 HTML의 DOM과 생성 plain text를 각각 파싱하여 section order/방향 4행/top identity·rank·recommendation을 추출한다. expected DB 값을 manifest에 복사하지 않는다. 계약이 허용하지 않은 hidden marker를 본문에 추가하지 않는다. template 스타일/폭/폰트 규칙과 UTF-8 90KB를 검사한다. desktop 1280px/mobile 390px 실렌더는 구현 QA에서 수행하고 실제 pinned template 검증과 synthetic fixture 검증을 구분한다.
+
+**날짜 선택:** 준비 실행을 다른 날짜로 재생성/이름 변경하거나 `ranking_runs.as_of`를 UPDATE하지 않는다. 현재 날짜와 같은 준비 실행은 기존 validator를 사용한다. 이전 날짜 실행은 동일 ID/seed 날짜로 복구·평가를 계속하고 draft 열람을 제공하되 `report_date_interface_unavailable`로 ready/발송을 막는다. 앱의 별도 `report_as_of`만으로 DB 검증이 통과했다고 주장하지 않는다.
+
+**별도 운영 변경 제안:** 명시적 report 기준일과 immutable preparation ID를 받는 버전된 검증 인터페이스가 필요하다. 계약/template 버전·평가 최신성·실제 manifest·중복 키를 모두 검사하고 기존 함수의 다른 gate를 보존해야 한다. 이번 feature는 capability 감지와 차단을 구현하며 이 인터페이스를 운영 DB에 설치하지 않는다. 날짜가 다른 실행의 end-to-end 발송은 이 의존성 해결 전까지 미완료다. 이는 구현 결함을 완료로 바꾸기 위한 예외가 아니다.
+
+### 전달 계약
+
+Gmail 연결은 사용자가 설정에서 Google 연결을 선택할 때만 OAuth를 시작한다. PKCE verifier/state는 서버 메모리에 두고 짧은 TTL·단일 사용·loopback callback을 검사한다. 읽기와 발송 scope를 구분하며 `gmail.readonly`와 `gmail.send`가 필요하다. refresh/access token은 세션 메모리만 사용한다. user profile API로 허용 계정과 일치하는지 확인한다. 다른 웹 origin의 설정/실행 POST를 막기 위해 same-origin/Host 검사와 서버 발행 CSRF 토큰을 적용하고 OAuth callback만 state 검증 경로로 분리한다.
+
+artifact hash+보고서 기준일+수신 허용 scope를 duplicate key로 삼고, 동일 scope에는 DB unique intent와 상태 전이 compare-and-set을 사용한다. 사전 전송함 조회에서 제목/날짜 후보를 찾은 뒤 실제 원문 content를 확인한다. intent와 원격 REPORT 준비 batch/readback이 모두 있어야 send한다. 보내기 직전 최신성·권한·date/manifest gate를 다시 확인한다. Gmail 메시지는 multipart/alternative HTML/plain text로 구성하고 허용되지 않은 To/Cc/Bcc를 거절한다.
+
+send 후 실제 message ID의 Sent label·From/To/Cc/Bcc·제목·디코딩한 HTML/plain text와 F1/상위 공고를 확인한다. 반환되지 않은 Bcc 등 필수 비교 필드를 확인할 수 없으면 검증 불가로 남긴다. MIME 인코딩 차이를 제거한 실제 내용 hash와 추출 manifest를 비교한다. 응답 유실/프로세스 종료는 `sent_unconfirmed`; 먼저 Sent 조회로 복구하며 조회에서 못 찾았다는 사실만으로 즉시 재발송하지 않는다. 조회 지연/실패는 대기하고, 명시적 재시도는 중복 확인과 운영자 판단을 거친다. 확인 receipt를 원격 REPORT와 로컬 전달 event에 append하고 각각 readback해야 verified다.
+
+### API·화면
+
+기존 endpoint는 유지하고 `/api/job-research` namespace를 추가한다. 입력은 deny-unknown-fields, 오류는 code/message/retryable/stage, 출력은 비밀 없는 capability/상태 정보만 제공한다. 작업 실행은 202+session ID를 반환하고 GET으로 조회한다. 같은 run의 중복 시작은 409; 재시작 시 원격 lease/로컬 active session을 조회한다.
+
+| API | 목적 |
+| --- | --- |
+| `GET/PUT /connections/{kind}`, `POST /connections/{kind}/test` | DB/search/model/mail 상태/연결/읽기 테스트. disconnect는 DELETE |
+| `POST /oauth/google/start`, `GET /oauth/google/callback` | 사용자 시작 OAuth와 state 검증 callback |
+| `GET /profiles`, `GET/POST /runs` | 비공개 상세 없는 preset/이력, preset ID로 생성 |
+| `GET /runs/{id}`, `POST /runs/{id}/execute` | 단계·관측 수량·gate·재개 위치, manual/resume 실행 |
+| `GET /runs/{id}/reports`, `GET /reports/{artifact}` | 보존 artifact 목록 및 실제 HTML/plain 다운로드 |
+| `POST /runs/{id}/improvements` | 보고서 gap의 typed 검증 요청; 임의 SQL/URL 실행 요청은 불가 |
+| `POST /reports/{artifact}/deliver`, `GET /reports/{artifact}/delivery` | 별도 허용된 전달 요청과 실제 receipt 상태 |
+
+보고서 HTML은 script/form/navigation을 막는 CSP를 가진 별도 응답 및 sandbox iframe에서 표시한다. 일반 UI 문구/외부 데이터는 textContent로 렌더한다. 초기 화면은 일자리 리서치 설명과 '리서치 시작' 하나를 주 행동으로 표시한다. 실행 중에는 '진행 보기', 생성 후에는 '보고서 열기'로 바뀐다. 보고서는 요약·공고·출처·부족한 근거를 먼저, SQL·agent 로그는 펼침 영역에 둔다. 연결 설정은 DB/검색/모델/메일 카드로 구성하고 현재 필요한 연결만 안내한다. KO/EN 사전 key를 공유하며 상태별 번역 누락 검사, label/focus/aria-live 및 390px 접근성 점검을 수행한다. 원문 보고서는 번역 사전 대상이 아니다.
+
+### AC → 설계 및 검증 전략
+
+| AC | 구현 책임 | 검증 증거 |
+| --- | --- | --- |
+| 1 | profile/postgres preflight, report pin | mismatch/누락 adapter/지원 안 되는 함수 fixture, 실제 조회 기록 별도 |
+| 2 | typed role/capability, API | KR→CA/주간 finalize/mail 거절, KST 경계 |
+| 3 | coordinator recovery/round robin | fake clock, 6시간/유효 lease/claim 0, restart |
+| 4 | source registry/page manifest | 7일 회전·remote query·반환 수·cursor/부분 페이지 |
+| 5 | postgres atomic functions/journal | 격리 DB transaction rollback·stale lease·중복/유실 응답 |
+| 6 | verification/audit, cited model review | 동일 Req 검증·인용 반려·finish false rollback·역사 기반 누락 분류 |
+| 7 | policy evidence/eligibility | V1..V5·14일 경계·접근 실패·remote unknown·확정 조건 |
+| 8 | deterministic scoring/private profile | 국가별 가중치/상한·threshold·부적격·발견 단계 조기 제외 방지 |
+| 9 | seed/priority adapters | batch 변경 초기화·전체 평가·priority 수·LinkedIn 상태 |
+| 10 | ranking readback gate | 최신성/중복·short quota·미확인 우선 검증 거절 |
+| 11 | separate dates/capability | 이전 준비 ID/날짜 불변·현재 날짜 통과·호환성 차단 |
+| 12 | typed market data/section builder | 단위/기간/공식 출처·결측·NOC 수·실제 일정·3개 action |
+| 13 | literal renderer/DOM+text parser | 허용 슬롯·변조·manifest 불일치·90KB·desktop/mobile |
+| 14 | Gmail/outbox/REPORT receipts | send 응답 유실·중복·본문/recipient 불일치·receipt readback 실패 |
+| 15 | job UI/i18n | KO/EN 상태 동일·실제 artifact 링크·키보드/모바일 |
+| 16 | budget/secure client/diagnostics | timeout/본문 제한·SQL retry 수·비밀 redaction·origin/CSRF·네트워크 허용 범위 |
+| 17 | tests + independent QA | AC별 재현 기록·fmt/clippy/test/conventions·운영 미검증 범위 |
+
+테스트는 합성 source/template/Gmail 서버와 격리 PostgreSQL을 사용하며 운영 프로젝트에 fixture를 넣지 않는다. 일반 CI에서 외부 자격 증명을 요구하지 않고, DB transaction 검증은 임시 PostgreSQL service를 가진 별도 CI job을 추가한다(필요 파일 `.github/workflows/job-research.yml`도 Impact에 포함). QA는 모든 AC를 독립 read-only agent가 확인한다. 운영 읽기·쓰기·발송의 실제 검증은 각각 허용된 범위에서만 실행하고 미수행 항목을 표시한다.
+
+### 운영 위험과 대응
+
+DB 연결은 TLS 인증서 검증과 schema allowlist를 적용한다. schema identifier는 바인딩 불가하므로 검증 후 quote하고, 값은 모두 bind한다. 외부 body/model에 SQL 권한을 주지 않는다. 연결 주체의 기존 권한을 확인하고 RLS/권한을 앱이 임의 변경하지 않는다. 수집 URL은 HTTPS·허용 host·공개 IP만 허용하고 redirect 매 hop과 실제 연결 IP를 검사하여 private/loopback/DNS rebinding을 차단한다. ATS 도메인 변경은 private source registry 갱신이 필요하다. 로그인/차단을 우회하지 않는다.
+
+진단은 task/batch/session ID, 전후 수량, stage/gate, retry count, 지연, cursor를 남기며 SQL 값 중 비밀은 제거한다. DB 장애 시 무시되는 로컬 복구 파일을 보존한다. rollback은 새 작업/발송 중지→기존 binary 복귀이며 원격 이력을 삭제하지 않는다. 부가 local migration은 backup/재열기 검증 후 적용한다. PR #3 미병합·실제 앱 자격 증명 부재·이전 날짜 validator 충돌·공식 소스 접근 제한은 각각 독립 위험으로 표시한다.
+
+### 제안 작업 목록
+
+Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구현 순서이며 각 항목은 review 가능한 단위다.
+
+| 작업 | 산출물 | AC |
+| --- | --- | --- |
+| T1 | typed domain/private profile·role/pin/capability preflight·비밀 없는 연결 상태 | 1, 2, 16 |
+| T2 | PostgreSQL 함수 adapter·transaction/readback·로컬 부가 journal·날짜 호환성 | 3, 5, 6, 11, 16 |
+| T3 | Brave/공식 source·요일 registry·페이지 manifest·독립 감사·교차 실행 | 3, 4, 6 |
+| T4 | 원문 기반 연구/별도 검증·반려 재시도·자격/원격/점수 정책 | 6, 7, 8 |
+| T5 | stale seed/priority/LinkedIn·전체 평가·최종 순위 readback | 9, 10, 11 |
+| T6 | 공식 market snapshot·12 section data contract·결측 gate | 12 |
+| T7 | 실제 pinned fragment renderer·HTML/plain parser·manifest/크기/최신성 gate | 1, 10, 12, 13 |
+| T8 | OAuth·Gmail·outbox·중복/응답 유실 복구·REPORT receipt | 14, 16 |
+| T9 | async API/CLI·브랜드 유지 KO/EN 화면·실제 보고서·근거 보완 | 2, 15, 16 |
+| T10 | 격리 DB/HTTP/Gmail 장애 테스트·회귀/CI·실렌더·독립 QA·한영 운영 안내 | 1–17 |
 
 ## Verification
 
@@ -97,4 +230,4 @@ Plan 승인 후 작성한다. 운영 날짜 충돌 해결안과 실제 연결 �
 
 ## Checkpoint record
 
-2026-11-29: 새 요청과 비공개 원문, 허용된 기존 프로젝트 읽기 전용 메타데이터 조회를 대조하여 계획 초안 작성. Plan 승인 대기; Design/구현 승인으로 간주하지 않는다.
+2026-11-29: 유지보수자 @Moses249가 계획 확인 질문에 '응 진행하자'로 답해 commit `11d3cd6`의 한·영 Plan을 승인했다. phase를 design으로 전환. 위 설계와 T1–T10 작업 목록은 검토 대기이며 구현 승인으로 간주하지 않는다.
