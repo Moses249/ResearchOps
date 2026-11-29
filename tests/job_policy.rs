@@ -1,0 +1,91 @@
+use researchops::job_research::{
+    policy::*,
+    profile::{quoted_schema, Pin},
+    types::*,
+};
+fn assessment() -> Assessment {
+    Assessment {
+        country: Country::KR,
+        evidence_grade: EvidenceGrade::V1,
+        eligibility: Eligibility::Meets,
+        work_track: WorkTrack::Local,
+        remote_status: RemoteStatus::Unconfirmed,
+        remote_evidence: String::new(),
+        scores: [30, 20, 18, 8, 8],
+        score_reasons: std::array::from_fn(|_| "quoted requirement".into()),
+        official_body_observed: true,
+        application_verified: true,
+        corroborated_at: None,
+        evidence_url: "https://careers.example.org/job/123".into(),
+        quote: "Rust experience".into(),
+        exclusion_reason: None,
+    }
+}
+#[test]
+fn role_and_pin_boundaries() {
+    assert!(authorize(Role::KrDaily, Country::CA, Operation::Verify).is_err());
+    assert!(authorize(Role::KrDaily, Country::KR, Operation::Finalize).is_err());
+    assert!(authorize(Role::KrDaily, Country::KR, Operation::Discover).is_ok());
+    assert!(authorize(Role::Weekly, Country::CA, Operation::Verify).is_ok());
+    let p = Pin {
+        version: "v2.0".into(),
+        md5: format!("{:x}", md5::compute("body")),
+    };
+    assert!(p.verify("body").is_ok());
+    assert!(p.verify("tampered").is_err());
+    for s in ["public", "a;DROP TABLE x", "a.b", "\"x\"", ""] {
+        assert!(quoted_schema(s).is_err());
+    }
+    assert_eq!(quoted_schema("private_jobs").unwrap(), "\"private_jobs\"");
+}
+#[test]
+fn evidence_is_distinct_from_fit_and_residence() {
+    let mut a = assessment();
+    let v = assess(&a, "Rust experience", 2_000_000).unwrap();
+    assert_eq!(v.fit_band, "A");
+    assert_eq!(v.recommendation, "confirmed");
+    a.work_track = WorkTrack::Remote;
+    assert_eq!(
+        assess(&a, "Rust experience", 2_000_000)
+            .unwrap()
+            .recommendation,
+        "waiting"
+    );
+    a.remote_status = RemoteStatus::Confirmed;
+    assert!(assess(&a, "Rust experience", 2_000_000).is_err());
+    a.remote_evidence = "Korea residence allowed".into();
+    assert!(assess(&a, "Rust experience; Korea residence allowed", 2_000_000).is_ok());
+    a.application_verified = false;
+    assert!(assess(&a, "Rust experience", 2_000_000).is_err());
+}
+#[test]
+fn corroboration_score_and_quote_boundaries() {
+    let mut a = assessment();
+    a.evidence_grade = EvidenceGrade::V2;
+    a.corroborated_at = Some(2_000_000 - 14 * 86400);
+    assert_eq!(
+        assess(&a, "Rust experience", 2_000_000)
+            .unwrap()
+            .recommendation,
+        "conditional"
+    );
+    a.corroborated_at = Some(2_000_000 - 14 * 86400 - 1);
+    assert!(assess(&a, "Rust experience", 2_000_000).is_err());
+    a.evidence_grade = EvidenceGrade::V4;
+    a.scores[0] = 36;
+    assert!(assess(&a, "Rust experience", 2_000_000).is_err());
+    a.scores[0] = 19;
+    assert_eq!(
+        assess(&a, "Rust experience", 2_000_000)
+            .unwrap()
+            .recommendation,
+        "excluded"
+    );
+    assert!(assess(&a, "unrelated document", 2_000_000).is_err());
+}
+#[test]
+fn recovery_does_not_replace_seed_date() {
+    assert!(!report_date_gate("2026-11-27", "2026-11-29", "2026-11-29").passed);
+    assert!(report_date_gate("2026-11-29", "2026-11-29", "2026-11-29").passed);
+    assert_eq!((0..5).filter(|n| prefer_today(*n)).count(), 3);
+}

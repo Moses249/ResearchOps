@@ -1,0 +1,109 @@
+use super::types::*;
+use anyhow::{ensure, Result};
+
+pub fn authorize(role: Role, country: Country, operation: Operation) -> Result<()> {
+    ensure!(
+        role == Role::Weekly
+            || country == Country::KR
+                && !matches!(operation, Operation::Finalize | Operation::Deliver),
+        "operation outside role scope"
+    );
+    Ok(())
+}
+
+pub fn assess(a: &Assessment, body: &str, now: i64) -> Result<Verdict> {
+    let caps = match a.country {
+        Country::KR => [35, 25, 20, 10, 10],
+        Country::CA => [35, 30, 15, 5, 15],
+    };
+    ensure!(
+        a.scores.iter().zip(caps).all(|(s, c)| *s <= c),
+        "score component exceeds country maximum"
+    );
+    ensure!(
+        a.score_reasons.iter().all(|s| !s.trim().is_empty()),
+        "score reasons required"
+    );
+    ensure!(
+        !a.quote.trim().is_empty() && body.contains(&a.quote),
+        "assessment quote is not in observed body"
+    );
+    let url = reqwest::Url::parse(&a.evidence_url)?;
+    ensure!(
+        url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "official evidence URL required"
+    );
+    if a.evidence_grade == EvidenceGrade::V1 {
+        ensure!(
+            a.official_body_observed && a.application_verified,
+            "V1 requires observed body and application verification"
+        );
+    }
+    if matches!(a.evidence_grade, EvidenceGrade::V2 | EvidenceGrade::V3) {
+        ensure!(
+            a.corroborated_at
+                .is_some_and(|t| t <= now && now - t <= 14 * 86400),
+            "V2/V3 corroboration must be within 14 days"
+        );
+    }
+    if a.work_track == WorkTrack::Remote && a.remote_status == RemoteStatus::Confirmed {
+        ensure!(
+            !a.remote_evidence.trim().is_empty() && body.contains(&a.remote_evidence),
+            "remote residence proof required"
+        );
+    }
+    let fit_score = a.scores.iter().map(|s| *s as u16).sum();
+    let fit_band = match fit_score {
+        90.. => "S",
+        80..=89 => "A",
+        70..=79 => "B",
+        60..=69 => "C",
+        _ => "D",
+    }
+    .into();
+    let waiting = a.country == Country::KR
+        && (a.work_track == WorkTrack::Unknown
+            || a.work_track == WorkTrack::Remote && a.remote_status != RemoteStatus::Confirmed);
+    let excluded = a.exclusion_reason.is_some()
+        || a.eligibility == Eligibility::Ineligible
+        || a.evidence_grade == EvidenceGrade::V5
+        || fit_score < 60
+        || a.scores[0] < 20;
+    let recommendation = if excluded {
+        "excluded"
+    } else if waiting {
+        "waiting"
+    } else if a.eligibility == Eligibility::Challenge || fit_score < 70 {
+        "challenge"
+    } else if a.evidence_grade == EvidenceGrade::V1 && a.eligibility == Eligibility::Meets {
+        "confirmed"
+    } else {
+        "conditional"
+    }
+    .into();
+    Ok(Verdict {
+        fit_score,
+        fit_band,
+        recommendation,
+        waiting,
+    })
+}
+
+pub fn report_date_gate(seed: &str, report: &str, today: &str) -> Gate {
+    Gate::new(
+        "report_date_interface_unavailable",
+        seed == report && report == today,
+    )
+}
+
+/// Three today slots and two unfinished slots; caller falls back if one is empty.
+pub fn prefer_today(turn: usize) -> bool {
+    matches!(turn % 5, 0 | 2 | 4)
+}
+
+pub const SECTION_ORDER: [&str; 12] = [
+    "1", "2", "6", "6-A", "7", "3", "3-A", "3-B", "4", "5", "5-A", "8",
+];

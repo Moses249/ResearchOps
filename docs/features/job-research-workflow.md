@@ -1,4 +1,4 @@
-> **phase:** design · owner @Moses249 · release unassigned
+> **phase:** implement · owner @Moses249 · release unassigned
 
 # 일자리 리서치 워크플로
 
@@ -231,3 +231,5 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 ## Checkpoint record
 
 2026-11-29: 유지보수자 @Moses249가 계획 확인 질문에 '응 진행하자'로 답해 commit `11d3cd6`의 한·영 Plan을 승인했다. phase를 design으로 전환. 위 설계와 T1–T10 작업 목록은 검토 대기이며 구현 승인으로 간주하지 않는다.
+
+2026-11-29: Design and T1–T10 approved by @Moses249 (reply: ㄱㄱ), based on commit bc9f52f. Implementation begins; production operations remain separately controlled.

@@ -1,4 +1,4 @@
-> **phase:** design · owner @Moses249 · release unassigned
+> **phase:** implement · owner @Moses249 · release unassigned
 
 # Job research workflow
 
@@ -231,3 +231,5 @@ Not implemented. Metadata inspection above does not establish operational comple
 ## Checkpoint record
 
 2026-11-29: maintainer @Moses249 approved the bilingual Plan at commit `11d3cd6` by replying '응 진행하자' to its checkpoint question. Advanced phase to design. The design and T1–T10 task proposal await review; implementation approval is not inferred.
+
+2026-11-29: Design and T1–T10 approved by @Moses249 (reply: ㄱㄱ), based on commit bc9f52f. Implementation begins; production operations remain separately controlled.
