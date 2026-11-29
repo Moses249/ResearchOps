@@ -207,6 +207,7 @@ pub fn router(path: &FsPath, provider: Arc<RwLock<Option<Provider>>>) -> anyhow:
         .route("/api/job-research/runs/{id}", get(detail))
         .route("/api/job-research/runs/{id}/execute", post(execute))
         .route("/api/job-research/runs/{id}/reports", get(reports))
+        .route("/api/job-research/runs/{id}/improvements", post(improve))
         .route("/api/job-research/reports/{id}", get(report))
         .route("/api/job-research/reports/{id}/deliver", post(deliver))
         .route(
@@ -394,6 +395,52 @@ async fn create(
 async fn detail(State(s): State<JobState>, Path(id): Path<String>) -> Result<Json<Value>, Error> {
     Ok(Json(s.journal.detail(&id).map_err(storage)?))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Improvement {
+    artifact_id: String,
+    gap: String,
+}
+async fn improve(
+    State(s): State<JobState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<Improvement>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    let parent = s.journal.detail(&id).map_err(storage)?;
+    let artifact = s.journal.artifact(&input.artifact_id).map_err(storage)?;
+    if artifact["run_id"] != id
+        || !artifact["gates"]["missing"]
+            .as_array()
+            .is_some_and(|g| g.iter().any(|v| v == &input.gap))
+        || !matches!(
+            input.gap.as_str(),
+            "full_assessment_readback"
+                | "official_market_sources"
+                | "priority_and_linkedin_checks"
+                | "database_manifest_validation"
+        )
+    {
+        return Err(Error(StatusCode::BAD_REQUEST, "unsupported_report_gap"));
+    }
+    let next = s
+        .journal
+        .create(
+            parent["role"].as_str().unwrap_or_default(),
+            &crate::execution::kst_date(crate::engine::now()),
+        )
+        .map_err(storage)?;
+    s.journal
+        .event(
+            next["id"].as_str().unwrap_or_default(),
+            "",
+            "improvement_requested",
+            &json!({"parent_run":id,"artifact_id":input.artifact_id,"gap":input.gap}),
+        )
+        .map_err(storage)?;
+    Ok(Json(next))
+}
 async fn execute(
     State(s): State<JobState>,
     Path(id): Path<String>,
@@ -408,16 +455,37 @@ async fn execute(
         ));
     }
     let connections = s.connections.read().await;
+    let run = s.journal.detail(&id).map_err(storage)?;
+    let role: super::types::Role = serde_json::from_value(run["role"].clone())
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_run_role"))?;
     if let (Some(profile), Some(database)) = (&connections.profile, &connections.database) {
+        if profile.role == super::types::Role::KrDaily && role == super::types::Role::Weekly {
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "profile_does_not_authorize_weekly",
+            ));
+        }
         s.journal
-            .bind_profile(&id, &profile.fingerprint(database).map_err(storage)?)
+            .bind_profile(
+                &id,
+                &super::postgres::effective_fingerprint(
+                    &profile.fingerprint(database).map_err(storage)?,
+                    role,
+                ),
+            )
             .map_err(|_| Error(StatusCode::CONFLICT, "profile_scope_changed"))?;
     }
     let session = s
         .journal
         .begin(&id)
         .map_err(|_| Error(StatusCode::CONFLICT, "execution_active_or_invalid_run"))?;
-    let c = connections.clone();
+    let mut c = connections.clone();
+    c.archive = c
+        .archive
+        .as_ref()
+        .map(|a| a.for_role(role))
+        .transpose()
+        .map_err(storage)?;
     drop(connections);
     let provider = s.provider.read().await.clone();
     let response = json!({"session_id":session,"run_id":id,"status":"accepted"});
@@ -444,8 +512,67 @@ async fn execute(
     Ok((StatusCode::ACCEPTED, Json(response)))
 }
 async fn reports(State(s): State<JobState>, Path(id): Path<String>) -> Result<Json<Value>, Error> {
-    s.journal.detail(&id).map_err(storage)?;
-    Ok(Json(json!(s.journal.artifacts(&id).map_err(storage)?)))
+    let run = s.journal.detail(&id).map_err(storage)?;
+    let mut artifacts = s.journal.artifacts(&id).map_err(storage)?;
+    let archive = s.connections.read().await.archive.clone();
+    let today = crate::execution::kst_date(crate::engine::now());
+    for item in &mut artifacts {
+        item["freshness"] = json!("unverified");
+        if item["gates"]["ready"] != true {
+            continue;
+        }
+        if !super::policy::report_date_gate(
+            run["seed_as_of"].as_str().unwrap_or_default(),
+            run["report_as_of"].as_str().unwrap_or_default(),
+            &today,
+        )
+        .passed
+        {
+            item["stale"] = json!(true);
+            item["freshness"] = json!("stale");
+            continue;
+        }
+        if let Some(archive) = &archive {
+            let fingerprint = super::postgres::effective_fingerprint(
+                &archive.fingerprint,
+                super::types::Role::Weekly,
+            );
+            if !s
+                .journal
+                .matches_profile(&id, &fingerprint)
+                .map_err(storage)?
+            {
+                item["stale"] = json!(true);
+                item["freshness"] = json!("stale");
+                continue;
+            }
+            let check = async {
+                let artifact = s
+                    .journal
+                    .artifact(item["id"].as_str().unwrap_or_default())?;
+                let pins = archive.preflight().await?;
+                let remote = run["remote_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("preparation missing"))?;
+                let rankings = archive.rankings(remote).await?;
+                Ok::<bool, anyhow::Error>(
+                    pins["template_sha256"] == artifact["template_hash"]
+                        && artifact["gates"]["ranking_sha256"]
+                            == crate::engine::hash(&rankings.to_string())
+                        && archive
+                            .validate_manifest(remote, &artifact["manifest"])
+                            .await?,
+                )
+            };
+            if let Ok(Ok(fresh)) =
+                tokio::time::timeout(std::time::Duration::from_secs(8), check).await
+            {
+                item["stale"] = json!(!fresh);
+                item["freshness"] = json!(if fresh { "verified" } else { "stale" });
+            }
+        }
+    }
+    Ok(Json(json!(artifacts)))
 }
 async fn delivery_status(
     State(s): State<JobState>,
@@ -476,6 +603,19 @@ async fn deliver(
         .gmail
         .as_ref()
         .ok_or(Error(StatusCode::BAD_REQUEST, "google_connection_missing"))?;
+    let artifact = s.journal.artifact(&id).map_err(storage)?;
+    let fingerprint =
+        super::postgres::effective_fingerprint(&archive.fingerprint, super::types::Role::Weekly);
+    if !s
+        .journal
+        .matches_profile(
+            artifact["run_id"].as_str().unwrap_or_default(),
+            &fingerprint,
+        )
+        .map_err(storage)?
+    {
+        return Err(Error(StatusCode::CONFLICT, "report_profile_changed"));
+    }
     let budget = Arc::new(super::sources::RequestBudget::new(
         std::time::Duration::from_secs(900),
         200,

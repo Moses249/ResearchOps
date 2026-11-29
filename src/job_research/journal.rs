@@ -21,6 +21,56 @@ pub struct ArtifactRecord<'a> {
     pub gates: &'a Value,
 }
 impl Journal {
+    pub fn begin_readback(
+        &self,
+        run: &str,
+        session: &str,
+        profile: &str,
+        reference: &Value,
+        expected: &Value,
+    ) -> Result<i64> {
+        let db = self.connection()?;
+        db.execute("INSERT INTO job_events(run_id,session_id,created_at,kind,payload) VALUES(?1,?2,?3,'readback_pending',?4)",params![run,session,crate::engine::now(),json!({"profile_fingerprint":profile,"reference":reference,"expected_sha256":crate::engine::hash(&expected.to_string()),"recovery_payload":expected}).to_string()])?;
+        Ok(db.last_insert_rowid())
+    }
+    pub fn pending_readbacks(&self, profile: &str) -> Result<Vec<Value>> {
+        let db = self.connection()?;
+        let mut q=db.prepare("SELECT p.id,p.run_id,json_remove(p.payload,'$.recovery_payload') FROM job_events p WHERE p.kind='readback_pending' AND json_extract(p.payload,'$.profile_fingerprint')=?1 AND NOT EXISTS(SELECT 1 FROM job_events r WHERE r.kind IN ('readback_verified','readback_aborted') AND json_extract(r.payload,'$.proof_id')=p.id) ORDER BY p.id")?;
+        let rows=q.query_map([profile],|r|{let payload:String=r.get(2)?;Ok(json!({"id":r.get::<_,i64>(0)?,"run_id":r.get::<_,String>(1)?,"payload":serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null)}))})?.collect::<std::result::Result<Vec<_>,_>>()?;
+        Ok(rows)
+    }
+    pub fn resolve_readback(&self, proof: i64, actual: &Value) -> Result<()> {
+        let db = self.connection()?;
+        let (run, payload): (String, String) = db.query_row(
+            "SELECT run_id,payload FROM job_events WHERE id=?1 AND kind='readback_pending'",
+            [proof],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let expected: Value = serde_json::from_str(&payload)?;
+        ensure!(
+            expected["expected_sha256"] == crate::engine::hash(&actual.to_string()),
+            "readback_hash_mismatch"
+        );
+        db.execute("INSERT INTO job_events(run_id,created_at,kind,payload) VALUES(?1,?2,'readback_verified',?3)",params![run,crate::engine::now(),json!({"proof_id":proof,"actual_sha256":crate::engine::hash(&actual.to_string())}).to_string()])?;
+        Ok(())
+    }
+    pub fn abort_readback(&self, proof: i64, reason: &str) -> Result<()> {
+        let db = self.connection()?;
+        let run: String = db.query_row(
+            "SELECT run_id FROM job_events WHERE id=?1 AND kind='readback_pending'",
+            [proof],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            matches!(
+                reason,
+                "transaction_rolled_back" | "older_lease_fenced" | "assessment_attempt_fenced"
+            ),
+            "unproven abort reason"
+        );
+        db.execute("INSERT INTO job_events(run_id,created_at,kind,payload) VALUES(?1,?2,'readback_aborted',?3)",params![run,crate::engine::now(),json!({"proof_id":proof,"reason":reason}).to_string()])?;
+        Ok(())
+    }
     pub fn open(path: &Path) -> Result<Self> {
         let journal = Self { path: path.into() };
         let db = journal.connection()?;
@@ -61,7 +111,10 @@ impl Journal {
         Ok(value)
     }
     pub fn begin(&self, id: &str) -> Result<String> {
-        self.detail(id)?;
+        ensure!(
+            self.detail(id)?["status"] != "COMPLETE",
+            "completed run requires a new research run"
+        );
         let session = Uuid::new_v4().to_string();
         self.connection()?.execute("INSERT INTO job_sessions(id,run_id,started_at,stage,status) VALUES(?1,?2,?3,'preflight','running')",params![session,id,crate::engine::now()]).map_err(|_|anyhow::anyhow!("execution already active or storage unavailable"))?;
         Ok(session)
@@ -88,6 +141,9 @@ impl Journal {
         }
         tx.commit()?;
         Ok(())
+    }
+    pub fn matches_profile(&self, run: &str, fingerprint: &str) -> Result<bool> {
+        Ok(self.connection()?.query_row("SELECT EXISTS(SELECT 1 FROM job_events WHERE run_id=?1 AND kind='profile_binding' AND json_extract(payload,'$.fingerprint')=?2)",params![run,fingerprint],|r|r.get(0))?)
     }
     pub fn event(&self, run: &str, session: &str, kind: &str, payload: &Value) -> Result<()> {
         let mut db = self.connection()?;
@@ -147,7 +203,21 @@ impl Journal {
             [key],
             |r| r.get(0),
         )?;
-        self.delivery(&actual)
+        let intent = self.delivery(&actual)?;
+        if intent["artifact_id"] != artifact {
+            let previous = self.artifact(
+                intent["artifact_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("original artifact missing"))?,
+            )?;
+            let current = self.artifact(artifact)?;
+            ensure!(
+                previous["html"] == current["html"] && previous["plain"] == current["plain"],
+                "duplicate artifact content differs"
+            );
+            db.execute("INSERT INTO job_events(run_id,created_at,kind,payload) VALUES(?1,?2,'delivery_alias',?3)",params![current["run_id"].as_str(),crate::engine::now(),json!({"artifact_id":artifact,"intent_id":actual,"original_artifact_id":intent["artifact_id"]}).to_string()])?;
+        }
+        Ok(intent)
     }
     pub fn delivery(&self, id: &str) -> Result<Value> {
         Ok(self.connection()?.query_row("SELECT artifact_id,status,created_at FROM job_delivery_intents WHERE id=?1",[id],|r|Ok(json!({"id":id,"artifact_id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"created_at":r.get::<_,i64>(2)?})))?)
@@ -155,7 +225,7 @@ impl Journal {
     pub fn artifact_deliveries(&self, artifact: &str) -> Result<Vec<Value>> {
         let db = self.connection()?;
         let mut q = db.prepare(
-            "SELECT id FROM job_delivery_intents WHERE artifact_id=?1 ORDER BY created_at DESC",
+            "SELECT id FROM job_delivery_intents WHERE artifact_id=?1 OR id IN(SELECT json_extract(payload,'$.intent_id') FROM job_events WHERE kind='delivery_alias' AND json_extract(payload,'$.artifact_id')=?1) ORDER BY created_at DESC",
         )?;
         let ids = q
             .query_map([artifact], |r| r.get::<_, String>(0))?
@@ -190,8 +260,9 @@ impl Journal {
     }
     pub fn complete_delivered_run(&self, artifact: &str, intent: &str) -> Result<()> {
         let receipt = self.delivery(intent)?;
+        let alias:bool=self.connection()?.query_row("SELECT EXISTS(SELECT 1 FROM job_events WHERE kind='delivery_alias' AND json_extract(payload,'$.artifact_id')=?1 AND json_extract(payload,'$.intent_id')=?2)",params![artifact,intent],|r|r.get(0))?;
         ensure!(
-            receipt["artifact_id"] == artifact && receipt["status"] == "verified",
+            (receipt["artifact_id"] == artifact || alias) && receipt["status"] == "verified",
             "verified delivery receipt required"
         );
         self.connection()?.execute("UPDATE job_runs SET status='COMPLETE' WHERE id=(SELECT run_id FROM job_artifacts WHERE id=?1)",[artifact])?;

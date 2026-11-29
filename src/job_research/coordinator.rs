@@ -8,6 +8,56 @@ use uuid::Uuid;
 pub fn envelope(candidates: Vec<Value>, log: Value) -> Value {
     json!({"schema_version":3,"candidates":candidates,"pending_queue":[],"search_log":[log],"statistics":{}})
 }
+struct TaskContext<'a> {
+    journal: &'a Journal,
+    run: &'a str,
+    session: &'a str,
+    budget: Duration,
+}
+async fn recover_readbacks(
+    archive: &Archive,
+    journal: &Journal,
+    fenced: Option<(&str, &str)>,
+) -> Result<usize> {
+    for proof in journal.pending_readbacks(&archive.proof_group)? {
+        sources::request_timeout()?;
+        let reference = &proof["payload"]["reference"];
+        let country: Country = serde_json::from_value(reference["country"].clone())?;
+        if archive.profile.role == Role::KrDaily && country == Country::CA {
+            continue;
+        }
+        let attempt = reference["attempt_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("readback reference invalid"))?;
+        let id = proof["id"]
+            .as_i64()
+            .ok_or_else(|| anyhow::anyhow!("readback proof invalid"))?;
+        if let Some(actual) = archive.find_attempt(country, attempt).await? {
+            journal.resolve_readback(id, &actual)?;
+        } else if reference["kind"] == "assessment" && archive.profile.allow_operations {
+            if let Some(actual) = archive.recover_assessment_attempt(country, attempt).await? {
+                journal.resolve_readback(id, &actual)?;
+            } else {
+                journal.abort_readback(id, "assessment_attempt_fenced")?;
+            }
+        } else if let Some((key, hash)) = fenced {
+            if reference["lease_key"] == key
+                && reference["lease_hash"]
+                    .as_str()
+                    .is_some_and(|old| old != hash)
+            {
+                journal.abort_readback(id, "older_lease_fenced")?;
+            }
+        }
+    }
+    Ok(journal
+        .pending_readbacks(&archive.proof_group)?
+        .iter()
+        .filter(|p| {
+            archive.profile.role == Role::Weekly || p["payload"]["reference"]["country"] == "KR"
+        })
+        .count())
+}
 
 pub async fn execute(
     journal: Journal,
@@ -21,6 +71,7 @@ pub async fn execute(
     let mut before = Value::Null;
     let mut after = Value::Null;
     let mut last = "preflight".to_string();
+    let mut stage = "preflight".to_string();
     let mut processed = 0;
     let request_budget =
         std::sync::Arc::new(sources::RequestBudget::new(Duration::from_secs(900), 200));
@@ -38,8 +89,11 @@ pub async fn execute(
         let preflight = archive.preflight().await?;
         journal.event(&id, &session, "contract_verified", &preflight)?;
         last = "contract_verified".into();
+        recover_readbacks(archive,&journal,None).await?;
+        if archive.profile.allow_operations {archive.reconcile_audits().await?;}
         before = archive.snapshot().await?;
         if archive.profile.role==Role::Weekly {
+            stage="weekly_ranking_and_report".into();
             let preparation=archive.preparation().await?;
             if let Some(preparation)=preparation.filter(|_|run["remote_id"].is_null()) {
                 journal.bind_preparation(&id,preparation["run_id"].as_str().ok_or_else(||anyhow::anyhow!("preparation identity missing"))?,preparation["as_of"].as_str().ok_or_else(||anyhow::anyhow!("preparation date missing"))?)?;
@@ -78,15 +132,17 @@ pub async fn execute(
             let mut did_work = false;
             if turn % 4 == 0 {
                 if let Some(task) = archive.claim_verification(Country::KR).await? {
-                    last = "verification".into();
-                    journal.event(&id, &session, &last, &json!({"job_key":task["job_key"]}))?;
+                    stage = "verification".into();
+                    journal.event(&id, &session, &stage, &json!({"job_key":task["job_key"]}))?;
 
-                    verify(archive, provider, &task,Duration::from_secs(865).saturating_sub(started.elapsed())).await?;
+                    verify(archive, provider, &task,TaskContext{journal:&journal,run:&id,session:&session,budget:Duration::from_secs(865).saturating_sub(started.elapsed())}).await?;
+                    last=stage.clone();
                     processed += 1;
                     did_work = true;
                 }
             } else if turn%4==3 {
-                did_work=daily_prepare(archive,provider).await?;
+                stage="preparation".into();
+                did_work=daily_prepare(archive,provider,TaskContext{journal:&journal,run:&id,session:&session,budget:Duration::from_secs(865).saturating_sub(started.elapsed())}).await?;
                 if did_work {processed+=1;last="preparation".into();journal.event(&id,&session,&last,&json!({"country":"KR"}))?;}
             } else {
                 let lane = if turn % 4 == 1 { "discovery" } else { "audit" };
@@ -98,16 +154,17 @@ pub async fn execute(
                 let mut claimed=archive.claim_search(Country::KR,lane,scope).await?;
                 if claimed.is_none() && scope.is_some() {claimed=archive.claim_search(Country::KR,lane,None).await?;}
                 if let Some(task)=claimed {
-                    last = lane.into();
-                    journal.event(&id, &session, &last, &json!({"task_id":task["task_id"]}))?;
+                    stage = lane.into();
+                    journal.event(&id, &session, &stage, &json!({"task_id":task["task_id"]}))?;
 
-                    discover(archive, provider, search_key.as_deref(), &task,Duration::from_secs(865).saturating_sub(started.elapsed())).await?;
+                    discover(archive, provider, search_key.as_deref(), &task,TaskContext{journal:&journal,run:&id,session:&session,budget:Duration::from_secs(865).saturating_sub(started.elapsed())}).await?;
+                    last=stage.clone();
                     processed += 1;
                     did_work = true;
                 }
             }
             if rotation.observe(turn%4,did_work) {
-                if archive.daily_complete().await? {return Ok("required_daily_work_complete".into());}
+                if archive.daily_complete().await? && recover_readbacks(archive,&journal,None).await?==0 {return Ok("required_daily_work_complete".into());}
                 return Ok("no_immediately_eligible_work_inspect_remaining_scope".into());
             }
         }
@@ -118,12 +175,25 @@ pub async fn execute(
             after = snapshot;
         }
     }
+    let sqlstate = work
+        .as_ref()
+        .err()
+        .and_then(|e| e.chain().find_map(|e| e.downcast_ref::<sqlx::Error>()))
+        .and_then(|e| e.as_database_error())
+        .and_then(|e| e.code())
+        .map(|s| s.to_string())
+        .filter(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let failed = work.is_err();
     let (code, error) = match work {
         Ok(code) => (code, None),
         Err(e) => {
             // Never persist raw database/HTTP messages: they can contain credentials or private bodies.
             let msg = e.to_string();
-            let safe = if msg.ends_with("_missing") || msg.ends_with("_disabled") {
+            let safe = if msg.len() <= 100
+                && msg
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
                 msg
             } else {
                 "job_stage_failed; inspect connection and resume position".into()
@@ -131,7 +201,7 @@ pub async fn execute(
             ("job_execution_blocked".to_string(), Some(safe))
         }
     };
-    let diagnostic = json!({"code":code,"error":error,"before":before,"after":after,"last_successful_stage":last,"processed":processed,"http_and_model_requests":request_budget.used(),"elapsed_ms":started.elapsed().as_millis(),"resume":{"run_id":id,"action":"inspect_remote_leases_and_readbacks"},"business_status":if code=="required_daily_work_complete" {"COMPLETE"}else{"PARTIAL"}});
+    let diagnostic = json!({"code":code,"error":error,"sqlstate":sqlstate,"failure_stage":if failed {Some(stage)}else{None},"before":before,"after":after,"last_successful_stage":last,"processed":processed,"http_and_model_requests":request_budget.used(),"elapsed_ms":started.elapsed().as_millis(),"resume":{"run_id":id,"action":"inspect_remote_leases_and_readbacks"},"business_status":if code=="required_daily_work_complete" {"COMPLETE"}else{"PARTIAL"}});
     journal.finish(
         &id,
         &session,
@@ -145,12 +215,15 @@ async fn verify(
     archive: &Archive,
     provider: &Provider,
     task: &Value,
-    budget: Duration,
+    context: TaskContext<'_>,
 ) -> Result<()> {
     let key = task["job_key"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("job key missing"))?;
     let token = Uuid::parse_str(task["lease_token"].as_str().unwrap_or_default())?;
+    let lease_key = format!("verification:KR:{key}");
+    let lease_hash = crate::engine::hash(&token.to_string());
+    recover_readbacks(archive, context.journal, Some((&lease_key, &lease_hash))).await?;
     let mut observed = Value::Null;
     let work = async {
         let url = task["url"]
@@ -198,11 +271,13 @@ async fn verify(
         ))
     };
     let result: Result<Value> =
-        match tokio::time::timeout(budget.saturating_sub(Duration::from_secs(5)), work).await {
+        match tokio::time::timeout(context.budget.saturating_sub(Duration::from_secs(5)), work)
+            .await
+        {
             Ok(result) => result,
             Err(_) => Err(anyhow::anyhow!("verification budget exhausted")),
         };
-    let (payload, reason) = match result {
+    let (mut payload, reason) = match result {
         Ok(payload) => (payload, None),
         Err(_) => {
             let mut payload = envelope(
@@ -213,11 +288,32 @@ async fn verify(
             (payload,Some("official body/application proof unavailable, budget exhausted or independent review rejected"))
         }
     };
-    let batch = archive
+    let attempt = Uuid::new_v4().to_string();
+    payload["client_attempt_id"] = json!(attempt);
+    let proof = context.journal.begin_readback(
+        context.run,
+        context.session,
+        &archive.proof_group,
+        &json!({"country":"KR","attempt_id":attempt,"lease_key":lease_key,"lease_hash":lease_hash}),
+        &payload,
+    )?;
+    let batch = match archive
         .finish_verification(Country::KR, key, token, Some(payload), reason)
-        .await?;
+        .await
+    {
+        Ok(batch) => batch,
+        Err(error) => {
+            if super::postgres::confirmed_rollback(&error) {
+                context
+                    .journal
+                    .abort_readback(proof, "transaction_rolled_back")?;
+            }
+            return Err(error);
+        }
+    };
     if let Some(batch) = batch {
-        archive.batch_readback(&batch).await?;
+        let actual = archive.batch_readback(&batch).await?;
+        context.journal.resolve_readback(proof, &actual)?;
     }
     Ok(())
 }
@@ -227,12 +323,15 @@ async fn discover(
     provider: &Provider,
     search_key: Option<&str>,
     task: &Value,
-    budget: Duration,
+    context: TaskContext<'_>,
 ) -> Result<()> {
     let task_id = task["task_id"]
         .as_i64()
         .ok_or_else(|| anyhow::anyhow!("task missing"))?;
     let token = Uuid::parse_str(task["lease_token"].as_str().unwrap_or_default())?;
+    let lease_key = format!("search:{task_id}");
+    let lease_hash = crate::engine::hash(&token.to_string());
+    recover_readbacks(archive, context.journal, Some((&lease_key, &lease_hash))).await?;
     let mut observed = Value::Null;
     let mut manifest = Vec::new();
     let mut candidates = Vec::new();
@@ -355,8 +454,31 @@ async fn discover(
             json!({"query":source.entry_point,"offset":offset,"observed_count":manifest.len()}),
         );
         payload["observed_page"] = page.clone();
+        if source.lane == "audit" {
+            let mut findings = Vec::new();
+            for item in manifest.iter().filter(|m| m["disposition"] == "candidate") {
+                let key = item["job_key"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("audit key missing"))?;
+                let history = archive
+                    .audit_history(task["run_id"].as_str().unwrap_or_default(), key)
+                    .await?;
+                let classification = super::policy::audit_classification(&history);
+                findings.push(json!({"job_key":key,"classification":classification,"history":history,"scope":"Observed audit items only; no market-wide omission rate inferred"}));
+            }
+            payload["audit_findings"] = json!(findings);
+        }
+        let attempt = Uuid::new_v4().to_string();
+        payload["client_attempt_id"] = json!(attempt);
+        let mut expected = payload.clone();
+        expected["work_task_id"] = json!(task_id);
+        expected["work_run_id"] = task["run_id"].clone();
+        expected["manifest_items"] = json!(manifest);
+        expected["next_cursor"] = json!(next);
+        expected["terminal_evidence"] = json!(terminal);
+        let proof=context.journal.begin_readback(context.run,context.session,&archive.proof_group,&json!({"country":"KR","attempt_id":attempt,"lease_key":lease_key,"lease_hash":lease_hash}),&expected)?;
         commit_started = true;
-        let batch = archive
+        let result = archive
             .commit_page(super::postgres::PageCommit {
                 country: Country::KR,
                 task: task_id,
@@ -367,12 +489,30 @@ async fn discover(
                 terminal,
                 payload,
             })
-            .await?;
-        archive.batch_readback(&batch).await?;
+            .await;
+        let batch = match result {
+            Ok(batch) => batch,
+            Err(error) => {
+                if super::postgres::confirmed_rollback(&error) {
+                    context
+                        .journal
+                        .abort_readback(proof, "transaction_rolled_back")?;
+                    commit_started = false;
+                }
+                return Err(error);
+            }
+        };
+        let actual = archive.batch_readback(&batch).await?;
+        context.journal.resolve_readback(proof, &actual)?;
+        if source.lane == "audit" {
+            archive.reconcile_audits().await?;
+        }
         Ok(())
     };
     let result: Result<()> =
-        match tokio::time::timeout(budget.saturating_sub(Duration::from_secs(5)), work).await {
+        match tokio::time::timeout(context.budget.saturating_sub(Duration::from_secs(5)), work)
+            .await
+        {
             Ok(result) => result,
             Err(_) => Err(anyhow::anyhow!("discovery budget exhausted")),
         };
@@ -395,20 +535,58 @@ async fn discover(
                 json!({"status":"partial","classified_count":manifest.len()}),
             );
             payload["observed_page"] = observed;
-            let batch=archive.partial_search(task_id,token,&json!(manifest),"page classification, pagination or budget incomplete; raw observations retained",&payload).await?;
-            archive.batch_readback(&batch).await?;
+            let reason =
+                "page classification, pagination or budget incomplete; raw observations retained";
+            let attempt = Uuid::new_v4().to_string();
+            payload["client_attempt_id"] = json!(attempt);
+            let mut expected = payload.clone();
+            expected["search_status"] = json!("partial");
+            expected["partial_work_task_id"] = json!(task_id);
+            expected["work_run_id"] = task["run_id"].clone();
+            expected["partial_manifest_items"] = json!(manifest);
+            expected["partial_reason"] = json!(reason);
+            let proof=context.journal.begin_readback(context.run,context.session,&archive.proof_group,&json!({"country":"KR","attempt_id":attempt,"lease_key":lease_key,"lease_hash":lease_hash}),&expected)?;
+            let result = archive
+                .partial_search(task_id, token, &json!(manifest), reason, &payload)
+                .await;
+            let batch = match result {
+                Ok(batch) => batch,
+                Err(error) => {
+                    if super::postgres::confirmed_rollback(&error) {
+                        context
+                            .journal
+                            .abort_readback(proof, "transaction_rolled_back")?;
+                    }
+                    return Err(error);
+                }
+            };
+            let actual = archive.batch_readback(&batch).await?;
+            context.journal.resolve_readback(proof, &actual)?;
         }
     }
     Ok(())
 }
 
-async fn daily_prepare(archive: &Archive, provider: &Provider) -> Result<bool> {
-    let Some(preparation) = archive.preparation().await? else {
-        return Ok(false);
+async fn daily_prepare(
+    archive: &Archive,
+    provider: &Provider,
+    context: TaskContext<'_>,
+) -> Result<bool> {
+    let preparation = if let Some(preparation) = archive.preparation().await? {
+        preparation
+    } else {
+        let today = crate::execution::kst_date(crate::engine::now());
+        let id = format!("preparation-{today}-{}", Uuid::new_v4());
+        archive.seed(&id, &today).await?;
+        archive
+            .preparation_by_id(&id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("preparation seed readback missing"))?
     };
     let id = preparation["run_id"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("preparation ID missing"))?;
+    archive.ensure_preparation_policy(id).await?;
     let candidates = archive.candidates(id).await?;
     let Some(c) = candidates.iter().find(|c| c["country"] == "KR") else {
         return Ok(false);
@@ -419,10 +597,8 @@ async fn daily_prepare(archive: &Archive, provider: &Provider) -> Result<bool> {
     let batch = c["source_batch_id"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("candidate batch missing"))?;
-    let result: Result<()> = async {
-        let url = c["posting_url"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("official URL missing"))?;
+    let url = c["posting_url"].as_str().unwrap_or_default();
+    let result = async {
         let hosts = archive
             .profile
             .sources
@@ -430,12 +606,13 @@ async fn daily_prepare(archive: &Archive, provider: &Provider) -> Result<bool> {
             .flat_map(|s| s.allowed_hosts.clone())
             .collect::<Vec<_>>();
         let html = sources::fetch(url, &hosts).await?;
+        let observed_at = crate::engine::now();
         let body = sources::body_text(&html);
         let application = sources::observe_application(&html, url, &hosts)
             .await
             .ok()
             .flatten();
-        let (a, v, _) = assessment::reviewed(
+        let (mut a, mut v, _) = assessment::reviewed(
             provider,
             &body,
             url,
@@ -448,12 +625,38 @@ async fn daily_prepare(archive: &Archive, provider: &Provider) -> Result<bool> {
             a.country == Country::KR,
             "daily preparation cannot assess CA"
         );
-        archive.save_assessment(id, key, batch, &a, &v).await?;
-        Ok(())
+        super::policy::apply_profile_conditions(&mut a, &mut v, &archive.profile);
+        Ok::<_, anyhow::Error>((html, observed_at, application, a, v))
     }
     .await;
-    if result.is_err() {
-        archive.mark_unverified(id,Country::KR,key,batch,"Official evidence unavailable or independently rejected; not a qualification or closure determination").await?;
+    match result {
+        Ok((html, observed_at, application, a, v)) => {
+            assessment::persist(
+                archive,
+                context.journal,
+                assessment::PersistAssessment {
+                    run: context.run,
+                    session: context.session,
+                    preparation: id,
+                    key,
+                    source_batch: batch,
+                    html: &html,
+                    url,
+                    observed_at,
+                    application: application.as_ref(),
+                    assessment: &a,
+                    verdict: &v,
+                    refresh: false,
+                },
+            )
+            .await?;
+        }
+        Err(error) => {
+            if sources::budget_exhausted() {
+                return Err(error);
+            }
+            archive.mark_unverified(id,Country::KR,key,batch,"Official evidence unavailable or independently rejected; not a qualification or closure determination").await?;
+        }
     }
     Ok(true)
 }

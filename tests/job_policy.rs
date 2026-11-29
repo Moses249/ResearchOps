@@ -8,6 +8,12 @@ fn assessment() -> Assessment {
         country: Country::KR,
         company: "Example employer".into(),
         title: "Platform engineer".into(),
+        location: "Seoul".into(),
+        location_quote: "Seoul".into(),
+        supplemental_eligible: true,
+        known_deadline: None,
+        deadline_quote: None,
+        salary_quote: None,
         scope_eligible: true,
         entry_eligible: true,
         remote_scope: None,
@@ -17,7 +23,7 @@ fn assessment() -> Assessment {
         remote_status: RemoteStatus::Unconfirmed,
         remote_evidence: String::new(),
         scores: [30, 20, 18, 8, 8],
-        score_reasons: std::array::from_fn(|_| "quoted requirement".into()),
+        score_reasons: std::array::from_fn(|_| "Rust experience".into()),
         official_body_observed: true,
         application_verified: true,
         corroborated_at: None,
@@ -63,6 +69,49 @@ fn evidence_is_distinct_from_fit_and_residence() {
     assert!(assess(&a, "Rust experience; Korea residence allowed", 2_000_000).is_ok());
     a.application_verified = false;
     assert!(assess(&a, "Rust experience", 2_000_000).is_err());
+}
+#[test]
+fn excluded_remote_residence_is_not_an_unknown_waiting_candidate() {
+    let mut a = assessment();
+    a.work_track = WorkTrack::Remote;
+    a.remote_status = RemoteStatus::Ineligible;
+    assert!(assess(&a, "Rust experience", 2_000_000).is_err());
+    a.remote_evidence = "US residents only".into();
+    let v = assess(&a, "Rust experience; US residents only", 2_000_000).unwrap();
+    assert_eq!(v.recommendation, "excluded");
+    assert!(!v.waiting);
+}
+#[test]
+fn audit_causes_require_observed_history_and_completed_discovery() {
+    use serde_json::json;
+    assert_eq!(
+        audit_classification(
+            &json!({"discovery_complete":false,"prior_manifest":{"disposition":"candidate"},"verification":{"state":"pending"}})
+        ),
+        "unknown"
+    );
+    assert_eq!(
+        audit_classification(&json!({"discovery_complete":true,"prior_manifest":null})),
+        "unknown"
+    );
+    assert_eq!(
+        audit_classification(
+            &json!({"discovery_complete":true,"prior_manifest":{"disposition":"candidate"},"verification":{"state":"pending"}})
+        ),
+        "discovered_not_verified"
+    );
+    assert_eq!(
+        audit_classification(
+            &json!({"discovery_complete":true,"prior_manifest":{"disposition":"candidate"},"verification":{"state":"verified"}})
+        ),
+        "not_discovered"
+    );
+    assert_eq!(
+        audit_classification(
+            &json!({"discovery_complete":true,"prior_manifest":{"disposition":"excluded"}})
+        ),
+        "unknown"
+    );
 }
 #[test]
 fn corroboration_score_and_quote_boundaries() {

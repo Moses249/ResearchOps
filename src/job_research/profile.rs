@@ -69,6 +69,8 @@ pub struct JobProfile {
     pub target_roles: Vec<String>,
     pub excluded_employers: Vec<String>,
     pub personal_context: String,
+    #[serde(default)]
+    pub canada_work_authorization_confirmed: bool,
     pub allowed_sender: String,
     pub allowed_recipients: Vec<String>,
     #[serde(default)]

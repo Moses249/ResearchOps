@@ -226,7 +226,9 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 
 ## Verification
 
-구현 전이다. 위 메타데이터 조회는 운영 작업 완료나 기능 AC 통과를 뜻하지 않는다.
+2026-11-30 개발 검증: typed profile/계약 preflight, PostgreSQL transaction/readback, 교차 실행, 원문 평가·우선 검증, 보고서 renderer, Gmail outbox, 한·영 실제 화면과 연결 안내를 구현했다. 로컬 fmt/clippy 및 기존 기능을 포함한 회귀 검사를 실행했다. 로컬 PostgreSQL 환경은 없으므로 해당 transaction fixture의 실행 증거는 별도 CI를 사용한다. desktop 1280px와 mobile 390px에서 첫 화면·연결 창·언어 전환을 직접 확인했고 모바일 가로 넘침이 없음을 관측했다. 실제 고정 보고서의 전체 desktop/mobile 렌더 검증은 아직 남아 있다.
+
+독립 read-only 재검토에서 평가 쓰기 직전 종료의 readback 복구, 국가별 준비 평가, 프로필 변경 시 과거 평가 재사용, 자정 이후 불명 발송 확인 문제를 발견해 보강 중이다. V2/V3의 별도 보강 관측 연결, 국가별 보충 탐색의 충분한 범위, 최종 독립 QA가 남아 있어 phase는 implement로 유지한다. 공식 자료의 날짜/수치를 현재 ISO 원문 인용으로 검사하므로 연결 안내에 자료 형식 조건을 명시했다. 위 구현·격리 테스트는 운영 수집/평가/발송 완료의 증거가 아니다. 운영 DB 쓰기·큐 claim·메일 발송·스케줄 변경은 수행하지 않았다.
 
 ## Checkpoint record
 

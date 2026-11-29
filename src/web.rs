@@ -80,6 +80,10 @@ pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
     let app = Router::new()
         .route(
             "/",
+            get(|| async { Html(include_str!("../web/job-research.html")) }),
+        )
+        .route(
+            "/evidence",
             get(|| async { Html(include_str!("../web/index.html")) }),
         )
         .route("/health", get(|| async { Json(json!({"status":"ok"})) }))

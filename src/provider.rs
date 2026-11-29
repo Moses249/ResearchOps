@@ -65,6 +65,7 @@ impl Provider {
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build()?;
         Ok(Self {
             generation: Uuid::new_v4().to_string(),

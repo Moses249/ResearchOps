@@ -66,6 +66,12 @@ pub fn counted_timeout() -> Result<Duration> {
     request_permit()?;
     request_timeout()
 }
+pub fn budget_exhausted() -> bool {
+    request_timeout().is_err()
+        || REQUEST_BUDGET
+            .try_with(|b| b.remaining() == 0)
+            .unwrap_or(false)
+}
 
 pub fn public_ip(ip: IpAddr) -> bool {
     match ip {
@@ -103,6 +109,22 @@ pub fn approved_url(raw: &str, hosts: &[String]) -> Result<Url> {
     let h = u
         .host_str()
         .ok_or_else(|| anyhow::anyhow!("source host missing"))?;
+    ensure!(
+        !u.query_pairs().any(|(key, _)| matches!(
+            key.to_ascii_lowercase().as_str(),
+            "token"
+                | "access_token"
+                | "api_key"
+                | "apikey"
+                | "key"
+                | "password"
+                | "secret"
+                | "authorization"
+                | "signature"
+                | "sig"
+        )),
+        "source URL contains credential-like query parameters"
+    );
     ensure!(
         hosts.iter().any(|a| a.eq_ignore_ascii_case(h)),
         "source host outside profile scope"
@@ -144,9 +166,11 @@ pub async fn fetch(raw: &str, hosts: &[String]) -> Result<String> {
             "source resolved outside public network"
         );
         let client = Client::builder()
+            .no_proxy()
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .resolve_to_addrs(&host, &addresses)
             .build()?;
         request_permit()?;
@@ -251,6 +275,7 @@ pub async fn search(key: &str, query: &str, offset: u16) -> Result<Value> {
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .build()?;
     request_permit()?;
     let body = bounded_text(

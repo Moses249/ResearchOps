@@ -226,7 +226,9 @@ After Design approval, transfer these to the issue's live checkboxes in this imp
 
 ## Verification
 
-Not implemented. Metadata inspection above does not establish operational completion or acceptance-criteria passes.
+Development verification, 2026-11-30: implemented typed profile/contract preflight, PostgreSQL transactions/readback, interleaved execution, source assessment and priority checks, report rendering, Gmail outbox, bilingual runtime screens and connection guides. Local fmt/clippy and regression tests including the existing functionality were run. No local PostgreSQL environment is available; the transaction fixture's execution evidence comes from separate CI. Desktop 1280px and mobile 390px checks covered the actual home screen, connection dialog and language switch; no mobile horizontal overflow was observed. Full desktop/mobile rendering of the actual pinned report remains pending.
+
+Independent read-only re-review identified assessment pre-write interruption recovery, country-filtered preparation, reuse across changed private criteria, and next-day uncertain-send reconciliation; these are being hardened. Independent V2/V3 corroboration linkage, sufficient country-specific supplemental search coverage, and final independent QA remain, so the phase stays implement. Official numeric/date citations currently require literal ISO source labels; the connection guides disclose this input requirement. Implementation and isolated tests do not prove production completion. No production writes, queue claims, email sends or schedule changes were performed.
 
 ## Checkpoint record
 

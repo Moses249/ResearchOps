@@ -1,0 +1,31 @@
+{
+  "id": "my-job-research",
+  "version": "1",
+  "role": "weekly",
+  "project_ref": "exampleprojectref0000",
+  "schema": "private_jobs",
+  "contract": { "version": "v2.0", "md5": "00000000000000000000000000000000" },
+  "template": { "version": "report-template-v2", "md5": "00000000000000000000000000000000" },
+  "sources": [
+    {
+      "id": "replace-with-existing-source-id",
+      "country": "KR",
+      "weekday": 0,
+      "lane": "discovery",
+      "label": "Official Korean remote postings",
+      "entry_point": "site:careers.example.org platform engineer Korea remote",
+      "entry_kind": "brave_query",
+      "allowed_hosts": ["careers.example.org", "www.linkedin.com"],
+      "scope": "KR_REMOTE"
+    }
+  ],
+  "market_sources": [],
+  "target_roles": ["Platform engineer"],
+  "excluded_employers": [],
+  "personal_context": "Replace locally with private experience and requirements.",
+  "canada_work_authorization_confirmed": false,
+  "allowed_sender": "sender@example.org",
+  "allowed_recipients": ["recipient@example.org"],
+  "allow_operations": false,
+  "allow_delivery": false
+}

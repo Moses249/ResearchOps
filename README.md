@@ -14,7 +14,9 @@ With a stable Rust toolchain and a working native C toolchain:
 cargo run --locked -- serve
 ```
 
-Open <http://127.0.0.1:8787>. Select **Load example**, then **Create & run research**. The synthetic example deliberately leaves the benchmark question uncovered: expect **partial**, with two of three questions having lexical evidence.
+Open <http://127.0.0.1:8787> for the bilingual job research workspace: connect services, start or resume research, and open the actual report or incomplete draft. Follow the private connection guide: [한국어](docs/integrations/job-research.md) / [English](docs/integrations/job-research.en.md). External collection and sending are disabled by default.
+
+The original document evidence workspace is at <http://127.0.0.1:8787/evidence>. Select **Load example**, then **Create & run research** there. The synthetic example deliberately leaves the benchmark question uncovered: expect **partial**, with two of three questions having lexical evidence.
 
 On this Windows workspace, a project-local Rust toolchain and C compiler have been installed under the ignored `.tools` directory. Use:
 
@@ -54,7 +56,7 @@ The run's mode and contract are pinned when execution begins. Register supported
 }
 ```
 
-Profiles are `research`, `model_reviewed_research`, and `weekly_report`. Model-reviewed research requires the agent mode and verified model-review receipts. Weekly-report execution is blocked until its external source/ranking, pinned-template, rendered-manifest, and Gmail proofs have real adapters. This release does not implement or call those services.
+Generic execution profiles are `research`, `model_reviewed_research`, and `weekly_report`. Model-reviewed research requires agent mode and verified model-review receipts. Generic weekly-report execution remains gated. The separate `/api/job-research` workflow implements scoped PostgreSQL, source, pinned-template and Gmail adapters; it requires its own private connections and actual evidence, and fixtures do not establish production completion.
 
 Inspect `execution.business_status`, `execution.gate_failures`, and `execution.latest` for the authoritative workflow assessment. A system session can be `completed` while business status is `PARTIAL`. `COMPLETE` requires current evidence, verified storage, a current report artifact, and successful Runner finalization. Missing evidence remains visible. Completion is limited to supplied documents, not exhaustive internet research.
 

@@ -75,7 +75,19 @@ window.jobMessages={
     "report_ready_delivery_pending": "보고서가 준비되었습니다. 보고서를 읽고 필요한 경우 전달하세요.",
     "request_budget_exhausted": "이번 실행의 요청 한도에 도달했습니다. 저장된 위치에서 재개할 수 있습니다.",
     "no_immediately_eligible_work_inspect_remaining_scope": "지금 처리할 작업이 없습니다. 남은 작업의 임대와 다음 실행 시각을 확인하세요.",
-    "view-progress": "진행 보기"
+    "view-progress": "진행 보기",
+    "new-run": "새 리서치",
+    "open-draft": "초안 보고서 열기",
+    "stale-report": "이 보고서는 이전 입력이나 날짜를 기준으로 작성되었습니다. 새 보고서에서 최신 근거를 확인하세요.",
+    "freshness-unverified": "현재 연결에서 보고서의 최신성을 확인하지 못했습니다.",
+    "improve-assessment": "공고 평가 보완",
+    "improve-market": "시장 자료 보완",
+    "improve-priority": "공고 상태 재확인",
+    "improve-report": "보고서 검증 재실행",
+    "profile_scope_changed": "설정 범위가 변경되었습니다. 새 리서치를 시작해 주세요.",
+    "profile_does_not_authorize_weekly": "현재 프로필은 한국 일일 조사만 허용합니다.",
+    "unsupported_report_gap": "이 항목은 재실행만으로 보완할 수 없습니다. 연결 설정과 검증 조건을 확인하세요.",
+    "readback_hash_mismatch": "저장 결과가 예상한 원문과 다릅니다. 재실행 전에 저장 상태를 확인해야 합니다."
   },
   "en": {
     "skip": "Skip to content",
@@ -152,6 +164,18 @@ window.jobMessages={
     "report_ready_delivery_pending": "Your report is ready. Read it and request delivery if needed.",
     "request_budget_exhausted": "This session reached its request budget. Resume from the saved position.",
     "no_immediately_eligible_work_inspect_remaining_scope": "No work is immediately eligible. Inspect remaining leases and the next eligible time.",
-    "view-progress": "View progress"
+    "view-progress": "View progress",
+    "new-run": "New research",
+    "open-draft": "Open draft report",
+    "stale-report": "This report reflects earlier inputs or an earlier date. Open a new report for current evidence.",
+    "freshness-unverified": "The current connection could not verify this report’s freshness.",
+    "improve-assessment": "Improve job assessment",
+    "improve-market": "Update market evidence",
+    "improve-priority": "Recheck postings",
+    "improve-report": "Rerun report checks",
+    "profile_scope_changed": "The configured scope changed. Start a new research run.",
+    "profile_does_not_authorize_weekly": "This profile permits Korean daily research only.",
+    "unsupported_report_gap": "Rerunning alone cannot resolve this gap. Check connections and validation requirements.",
+    "readback_hash_mismatch": "Stored results differ from the expected source. Inspect storage before replaying work."
   }
 };

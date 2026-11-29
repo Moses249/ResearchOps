@@ -12,6 +12,31 @@ pub fn escape(raw: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
 }
+pub fn requirements_text(raw: &str) -> String {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return raw.into();
+    };
+    if v["schema_version"] != "job-assessment-v1" {
+        return raw.into();
+    }
+    let mut parts: Vec<String> = v["requirements"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    for field in ["salary_quote", "deadline_quote"] {
+        if let Some(s) = v[field].as_str() {
+            parts.push(s.into());
+        }
+    }
+    if !v["personal_condition_note"].is_null() {
+        parts.push("캐나다 취업 허가 여부는 프로필에서 확인되지 않았습니다.".into());
+    }
+    parts.join(" · ")
+}
 pub fn fragment(template: &Value, key: &str, slots: &[(&str, String)]) -> Result<String> {
     let mut text = template[key]
         .as_str()
@@ -79,7 +104,7 @@ pub fn cards_from_rankings(rankings: &Value) -> Result<Vec<TopCard>> {
             company: field("company"),
             title: field("title"),
             region: field("location"),
-            requirements: field("requirements_detail"),
+            requirements: requirements_text(&field("requirements_detail")),
             fit_and_barriers: field("evidence_detail"),
             linkedin_display: field("linkedin_display"),
             linkedin_checked_at: field("linkedin_checked_at"),
@@ -255,6 +280,19 @@ fn card(t: &Value, c: &TopCard) -> Result<String> {
         links.push_str(" · ");
         links.push_str(&link(url, "LinkedIn")?);
     }
+    let band = match c.fit_score {
+        90.. => "S",
+        80..=89 => "A",
+        70..=79 => "B",
+        60..=69 => "C",
+        _ => "D",
+    };
+    let recommendation = match c.recommendation.as_str() {
+        "confirmed" => "확정",
+        "conditional" => "조건부",
+        "challenge" => "도전",
+        _ => anyhow::bail!("invalid top recommendation"),
+    };
     fragment(
         t,
         "card",
@@ -267,8 +305,8 @@ fn card(t: &Value, c: &TopCard) -> Result<String> {
             (
                 "REGION_WORK_TYPE_SCORE_GRADE_RECOMMENDATION",
                 escape(&format!(
-                    "{} · {} · {} · {}",
-                    c.region, c.fit_score, c.grade, c.recommendation
+                    "{} · 적합도 {} · {} · 근거 {} · {}",
+                    c.region, band, c.fit_score, c.grade, recommendation
                 )),
             ),
             ("TECH_REQUIREMENTS_SALARY_IF_KNOWN", escape(&c.requirements)),
@@ -388,27 +426,47 @@ pub fn render(
             }
             "6" => {
                 for news in &market.news {
-                    content.push_str(&p(
+                    let judgment = news.judgment.as_ref().context("news judgment missing")?;
+                    content.push_str(&fragment(
                         template,
-                        &format!("{} · {}", news.source.text, news.source.url),
+                        "paragraph",
+                        &[(
+                            "CONTENT",
+                            format!(
+                                "<strong>{}</strong> {} · {}",
+                                escape(judgment),
+                                escape(&news.source.text),
+                                link(&news.source.url, "출처")?
+                            ),
+                        )],
                     )?);
                 }
             }
-            "6-A" => content.push_str(&table(
-                template,
-                &market
-                    .outlooks
-                    .iter()
-                    .map(|o| {
-                        vec![
-                            o.city.clone(),
-                            o.noc.clone(),
-                            o.period.clone(),
-                            format!("{} · {}", o.source.text, o.source.url),
-                        ]
-                    })
-                    .collect::<Vec<_>>(),
-            )?),
+            "6-A" => {
+                let mut previous = String::new();
+                let mut outlooks = market.outlooks.iter().collect::<Vec<_>>();
+                outlooks.sort_by(|a, b| (&a.city, &a.noc).cmp(&(&b.city, &b.noc)));
+                content.push_str(&table(
+                    template,
+                    &outlooks
+                        .into_iter()
+                        .map(|o| {
+                            let label = if previous == o.city {
+                                String::new()
+                            } else {
+                                previous = o.city.clone();
+                                o.city.clone()
+                            };
+                            vec![
+                                label,
+                                o.noc.clone(),
+                                o.period.clone(),
+                                format!("{} · {}", o.source.text, o.source.url),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                )?);
+            }
             "7" => {
                 for event in &market.events {
                     content.push_str(&p(
@@ -587,7 +645,13 @@ pub fn parse_manifest(html: &str, plain: &str) -> Result<Value> {
             parts.len() == 3,
             "visible score, grade and recommendation missing"
         );
-        let actual = json!({"section":value["section"],"rank":visible_rank,"job_key":value["job_key"],"fit_score":parts[2].parse::<u64>()?,"grade":parts[1],"recommendation":parts[0]});
+        let recommendation = match parts[0] {
+            "확정" => "confirmed",
+            "조건부" => "conditional",
+            "도전" => "challenge",
+            other => other,
+        };
+        let actual = json!({"section":value["section"],"rank":visible_rank,"job_key":value["job_key"],"fit_score":parts[2].parse::<u64>()?,"grade":parts[1].strip_prefix("근거 ").unwrap_or(parts[1]),"recommendation":recommendation});
         ensure!(actual == value, "visible top content differs from metadata");
         for text in c.text().map(str::trim).filter(|s| !s.is_empty()) {
             ensure!(plain.contains(text), "plain text top card content missing");

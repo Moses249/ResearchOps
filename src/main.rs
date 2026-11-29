@@ -26,6 +26,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Inspect job research or execute through the connected local dashboard.
+    Jobs {
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        execute: bool,
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+    },
     /// Execute continuously across batches under the bound contract.
     Execute {
         #[arg(long)]
@@ -110,6 +119,54 @@ enum BindingAction {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Commands::Jobs { run, execute, port } = &cli.command {
+        if *execute {
+            let id = run
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("--run is required for --execute"))?;
+            let base = format!("http://127.0.0.1:{port}");
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()?;
+            let config: serde_json::Value = client
+                .get(format!("{base}/api/job-research/connections"))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            let path = format!(
+                "{base}/api/job-research/runs/{}/execute",
+                uuid::Uuid::parse_str(id)?
+            );
+            let result: serde_json::Value = client
+                .post(path)
+                .header(
+                    "X-ResearchOps-CSRF",
+                    config["csrf"]
+                        .as_str()
+                        .ok_or_else(|| anyhow::anyhow!("connection token missing"))?,
+                )
+                .json(&serde_json::json!({}))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            let journal = researchops::job_research::journal::Journal::open(&cli.db)?;
+            let value = if let Some(id) = run {
+                journal.detail(id)?
+            } else {
+                serde_json::json!(journal.runs()?)
+            };
+            println!("{}", serde_json::to_string_pretty(&value)?);
+        }
+        return Ok(());
+    }
     if let Commands::Serve { port } = cli.command {
         return web::serve(
             cli.db,
@@ -237,7 +294,10 @@ async fn main() -> Result<()> {
             engine.work(&id, 100, 60)?;
             print!("{}", engine.report(&id)?);
         }
-        Commands::Serve { .. } | Commands::Execute { .. } | Commands::Recovery { .. } => {
+        Commands::Serve { .. }
+        | Commands::Execute { .. }
+        | Commands::Recovery { .. }
+        | Commands::Jobs { .. } => {
             unreachable!()
         }
     }

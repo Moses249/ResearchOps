@@ -55,9 +55,10 @@ fn actual_card_content_and_links_cannot_hide_behind_metadata() {
     }];
     let a = draft(&t, "2026-11-30", &cards).unwrap();
     verify_rendered_cards(&t, &a.html, &cards).unwrap();
-    let changed = a
-        .html
-        .replace("Seoul · 80 · V1 · confirmed", "Seoul · 99 · V1 · confirmed");
+    let changed = a.html.replace(
+        "Seoul · 적합도 A · 80 · 근거 V1 · 확정",
+        "Seoul · 적합도 A · 99 · 근거 V1 · 확정",
+    );
     let doc = scraper::Html::parse_document(&changed);
     let plain = doc
         .root_element()

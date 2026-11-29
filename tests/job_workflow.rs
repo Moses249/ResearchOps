@@ -62,6 +62,60 @@ fn recovery_keeps_a_runs_original_profile_scope() {
     assert!(j.bind_profile(id, "different").is_err());
 }
 #[test]
+fn pending_readbacks_survive_restart_and_require_the_actual_payload_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proof.db");
+    let j = Journal::open(&path).unwrap();
+    let r = j.create("kr_daily", "2026-11-30").unwrap();
+    let id = r["id"].as_str().unwrap();
+    let session = j.begin(id).unwrap();
+    let proof = j
+        .begin_readback(
+            id,
+            &session,
+            "archive-scope",
+            &json!({"country":"KR","attempt_id":"synthetic-attempt"}),
+            &json!({"observed":"actual source"}),
+        )
+        .unwrap();
+    j.recover().unwrap();
+    let reopened = Journal::open(&path).unwrap();
+    let pending = reopened.pending_readbacks("archive-scope").unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0]["payload"].get("recovery_payload").is_none());
+    assert!(reopened
+        .resolve_readback(proof, &json!({"observed":"different"}))
+        .is_err());
+    assert_eq!(
+        reopened.pending_readbacks("archive-scope").unwrap().len(),
+        1
+    );
+    reopened
+        .resolve_readback(proof, &json!({"observed":"actual source"}))
+        .unwrap();
+    assert!(reopened
+        .pending_readbacks("archive-scope")
+        .unwrap()
+        .is_empty());
+}
+#[tokio::test]
+async fn uncertain_write_errors_are_not_blindly_retried() {
+    use researchops::job_research::postgres::{retry_sql, RetrySafety};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = AtomicUsize::new(0);
+    let result: anyhow::Result<()> = retry_sql(RetrySafety::RollbackOnly, || async {
+        count.fetch_add(1, Ordering::SeqCst);
+        Err(sqlx::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "response lost",
+        ))
+        .into())
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+#[test]
 fn source_network_scope_rejects_private_and_rebinding_targets() {
     for ip in [
         "127.0.0.1",

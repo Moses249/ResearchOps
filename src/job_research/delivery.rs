@@ -35,6 +35,7 @@ pub struct Gmail {
     pending: Option<Pending>,
     token: Option<Token>,
     account: Option<String>,
+    api_base: String,
 }
 impl Gmail {
     pub fn new(config: GoogleConfig) -> Result<Self> {
@@ -50,14 +51,39 @@ impl Gmail {
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(10))
                 .redirect(Policy::none())
+                .retry(reqwest::retry::never())
                 .build()?,
             pending: None,
             token: None,
             account: None,
+            api_base: "https://gmail.googleapis.com/gmail/v1/users/me".into(),
         })
     }
     pub fn connected(&self) -> bool {
         self.token.is_some()
+    }
+    #[cfg(debug_assertions)]
+    pub fn from_fixture(base: &str, account: &str) -> Result<Self> {
+        let url = reqwest::Url::parse(base)?;
+        ensure!(
+            url.scheme() == "http"
+                && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "loopback Gmail fixture required"
+        );
+        let mut gmail = Self::new(GoogleConfig {
+            client_id: "fixture".into(),
+            client_secret: String::new(),
+        })?;
+        gmail.api_base = base.trim_end_matches('/').into();
+        gmail.account = Some(account.to_lowercase());
+        gmail.token = Some(Token {
+            access: "fixture-token".into(),
+            refresh: String::new(),
+            expires: Instant::now() + Duration::from_secs(3600),
+        });
+        Ok(gmail)
     }
     pub fn start(&mut self, redirect: String) -> Result<String> {
         let u = reqwest::Url::parse(&redirect)?;
@@ -116,7 +142,7 @@ impl Gmail {
         );
         let profile = self
             .client
-            .get("https://gmail.googleapis.com/gmail/v1/users/me/profile")
+            .get(format!("{}/profile", self.api_base))
             .bearer_auth(&access)
             .timeout(super::sources::counted_timeout()?)
             .send()
@@ -180,18 +206,25 @@ impl Gmail {
         });
         Ok(access)
     }
-    pub async fn sent_candidates(&mut self, subject: &str) -> Result<Vec<String>> {
+    pub async fn sent_candidates(&mut self, subject: &str, date: &str) -> Result<Vec<String>> {
         ensure!(
             !subject.contains(['\r', '\n', '"']) && subject.len() < 500,
             "invalid subject"
         );
         let access = self.access().await?;
+        let (start, end) = day_range(date)?;
         let response = self
             .client
-            .get("https://gmail.googleapis.com/gmail/v1/users/me/messages")
+            .get(format!("{}/messages", self.api_base))
             .bearer_auth(access)
             .query(&[
-                ("q", format!("in:sent subject:\"{subject}\"")),
+                (
+                    "q",
+                    format!(
+                        "in:sent subject:\"{subject}\" after:{} before:{end}",
+                        start - 1
+                    ),
+                ),
                 ("maxResults", "100".into()),
             ])
             .timeout(super::sources::counted_timeout()?)
@@ -216,7 +249,7 @@ impl Gmail {
         let access = self.access().await?;
         let response = self
             .client
-            .post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
+            .post(format!("{}/messages/send", self.api_base))
             .bearer_auth(access)
             .json(&json!({"raw":URL_SAFE_NO_PAD.encode(mime.as_bytes())}))
             .timeout(super::sources::counted_timeout()?)
@@ -229,7 +262,7 @@ impl Gmail {
             .context("send result uncertain")?
             .into())
     }
-    pub async fn read_sent(&mut self, id: &str) -> Result<Vec<u8>> {
+    pub async fn read_sent(&mut self, id: &str, date: &str) -> Result<Vec<u8>> {
         ensure!(
             id.bytes().all(|b| b.is_ascii_alphanumeric()),
             "invalid Gmail message ID"
@@ -237,9 +270,7 @@ impl Gmail {
         let access = self.access().await?;
         let response = self
             .client
-            .get(format!(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}"
-            ))
+            .get(format!("{}/messages/{id}", self.api_base))
             .query(&[("format", "raw")])
             .bearer_auth(access)
             .timeout(super::sources::counted_timeout()?)
@@ -247,6 +278,16 @@ impl Gmail {
             .await?;
         let value: Value =
             serde_json::from_str(&super::sources::bounded_text(response, 2_000_000).await?)?;
+        let (start, end) = day_range(date)?;
+        let internal = value["internalDate"]
+            .as_str()
+            .and_then(|s| s.parse::<i64>().ok())
+            .context("Sent internal date missing")?
+            / 1000;
+        ensure!(
+            value["id"] == id && internal >= start && internal < end,
+            "Sent message identity or KST date mismatch"
+        );
         ensure!(
             value["labelIds"]
                 .as_array()
@@ -255,6 +296,31 @@ impl Gmail {
         );
         Ok(URL_SAFE_NO_PAD.decode(value["raw"].as_str().context("raw MIME unavailable")?)?)
     }
+}
+fn day_range(date: &str) -> Result<(i64, i64)> {
+    let date = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
+    let start = date
+        .and_hms_opt(0, 0, 0)
+        .context("invalid report day")?
+        .and_utc()
+        .timestamp()
+        - 9 * 3600;
+    Ok((start, start + 86400))
+}
+fn encoded_subject(subject: &str) -> String {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    for ch in subject.chars() {
+        if part.len() + ch.len_utf8() > 42 {
+            parts.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(&part)));
+            part.clear();
+        }
+        part.push(ch);
+    }
+    if !part.is_empty() {
+        parts.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(&part)));
+    }
+    parts.join("\r\n ")
 }
 fn address(s: &str) -> Result<()> {
     ensure!(
@@ -298,12 +364,49 @@ pub fn mime(
             .collect::<Vec<_>>()
             .join("\r\n")
     };
-    Ok(format!("From: {sender}\r\nTo: {}\r\nSubject: =?UTF-8?B?{}?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--{boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--{boundary}--\r\n",recipients.join(", "),STANDARD.encode(subject),lines(plain),lines(html)))
+    Ok(format!("From: {sender}\r\nTo: {}\r\nSubject: {}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--{boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--{boundary}--\r\n",recipients.join(", "),encoded_subject(subject),lines(plain),lines(html)))
 }
 #[derive(Debug, Serialize)]
 pub struct Receipt {
     pub message_id: String,
     pub content_sha256: String,
+}
+pub type ArchiveFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T>> + Send + 'a>>;
+pub trait DeliveryArchive: Send + Sync {
+    fn profile(&self) -> &super::profile::JobProfile;
+    fn preflight(&self) -> ArchiveFuture<'_, Value>;
+    fn rankings<'a>(&'a self, id: &'a str) -> ArchiveFuture<'a, Value>;
+    fn template(&self) -> ArchiveFuture<'_, Value>;
+    fn validate_manifest<'a>(&'a self, id: &'a str, manifest: &'a Value)
+        -> ArchiveFuture<'a, bool>;
+    fn report_record<'a>(&'a self, payload: &'a Value) -> ArchiveFuture<'a, String>;
+}
+impl DeliveryArchive for super::postgres::Archive {
+    fn profile(&self) -> &super::profile::JobProfile {
+        &self.profile
+    }
+    fn preflight(&self) -> ArchiveFuture<'_, Value> {
+        Box::pin(super::postgres::Archive::preflight(self))
+    }
+    fn rankings<'a>(&'a self, id: &'a str) -> ArchiveFuture<'a, Value> {
+        Box::pin(super::postgres::Archive::rankings(self, id))
+    }
+    fn template(&self) -> ArchiveFuture<'_, Value> {
+        Box::pin(super::postgres::Archive::template(self))
+    }
+    fn validate_manifest<'a>(
+        &'a self,
+        id: &'a str,
+        manifest: &'a Value,
+    ) -> ArchiveFuture<'a, bool> {
+        Box::pin(super::postgres::Archive::validate_manifest(
+            self, id, manifest,
+        ))
+    }
+    fn report_record<'a>(&'a self, payload: &'a Value) -> ArchiveFuture<'a, String> {
+        Box::pin(super::postgres::Archive::report_record(self, payload))
+    }
 }
 pub fn verify_mime(
     raw: &[u8],
@@ -369,8 +472,8 @@ pub fn verify_mime(
 }
 
 /// A caller must explicitly request delivery; readiness and permissions are rechecked here.
-pub async fn deliver(
-    archive: &super::postgres::Archive,
+pub async fn deliver<A: DeliveryArchive>(
+    archive: &A,
     journal: &super::journal::Journal,
     gmail: &mut Gmail,
     artifact_id: &str,
@@ -379,50 +482,62 @@ pub async fn deliver(
         coordinator::envelope,
         types::{Country, Operation, Role},
     };
-    super::policy::authorize(archive.profile.role, Country::KR, Operation::Deliver)?;
+    super::policy::authorize(archive.profile().role, Country::KR, Operation::Deliver)?;
     ensure!(
-        archive.profile.role == Role::Weekly
-            && archive.profile.allow_delivery
-            && archive.profile.allow_operations,
+        archive.profile().role == Role::Weekly
+            && archive.profile().allow_delivery
+            && archive.profile().allow_operations,
         "delivery permission missing"
     );
     let a = journal.artifact(artifact_id)?;
     ensure!(a["gates"]["ready"] == true, "report is not ready");
     let run = journal.detail(a["run_id"].as_str().context("report run missing")?)?;
-    let today = crate::execution::kst_date(crate::engine::now());
-    ensure!(
-        super::policy::report_date_gate(
-            run["seed_as_of"].as_str().unwrap_or_default(),
-            run["report_as_of"].as_str().unwrap_or_default(),
-            &today
+    let current_date = crate::execution::kst_date(crate::engine::now());
+    let today = run["report_as_of"]
+        .as_str()
+        .context("report date missing")?
+        .to_string();
+    let reconciling = journal.artifact_deliveries(artifact_id)?.iter().any(|d| {
+        matches!(
+            d["status"].as_str(),
+            Some("sending" | "sent_unconfirmed" | "verified")
         )
-        .passed,
-        "report_date_interface_unavailable"
-    );
+    });
     let remote = run["remote_id"]
         .as_str()
         .context("report preparation ID missing")?;
-    let preflight = archive.preflight().await?;
-    ensure!(
-        preflight["template_sha256"] == a["template_hash"],
-        "report template changed"
-    );
-    let rankings = archive.rankings(remote).await?;
-    ensure!(
-        a["gates"]["ranking_sha256"] == crate::engine::hash(&rankings.to_string()),
-        "report ranking inputs changed"
-    );
-    ensure!(
-        archive.validate_manifest(remote, &a["manifest"]).await?,
-        "report manifest no longer valid"
-    );
+    if !reconciling {
+        ensure!(
+            super::policy::report_date_gate(
+                run["seed_as_of"].as_str().unwrap_or_default(),
+                run["report_as_of"].as_str().unwrap_or_default(),
+                &current_date
+            )
+            .passed,
+            "report_date_interface_unavailable"
+        );
+        let preflight = archive.preflight().await?;
+        ensure!(
+            preflight["template_sha256"] == a["template_hash"],
+            "report template changed"
+        );
+        let rankings = archive.rankings(remote).await?;
+        ensure!(
+            a["gates"]["ranking_sha256"] == crate::engine::hash(&rankings.to_string()),
+            "report ranking inputs changed"
+        );
+        ensure!(
+            archive.validate_manifest(remote, &a["manifest"]).await?,
+            "report manifest no longer valid"
+        );
+    }
     let html = a["html"].as_str().context("report body missing")?;
     let plain = a["plain"].as_str().context("plain report missing")?;
     let manifest = super::report::parse_manifest(html, plain)?;
     ensure!(manifest == a["manifest"], "artifact manifest changed");
-    let sender = &archive.profile.allowed_sender;
+    let sender = &archive.profile().allowed_sender;
     gmail.verify_sender(sender)?;
-    let recipients = &archive.profile.allowed_recipients;
+    let recipients = &archive.profile().allowed_recipients;
     let subject = format!("일자리 리서치 · {today}");
     let mime_data = mime(sender, recipients, &subject, html, plain)?;
     let duplicate_key = crate::engine::hash(
@@ -431,12 +546,21 @@ pub async fn deliver(
     let intent = journal.prepare_delivery(artifact_id, &duplicate_key)?;
     let intent_id = intent["id"].as_str().context("delivery intent missing")?;
     if intent["status"] == "verified" {
+        if intent["artifact_id"] != artifact_id {
+            let mut alias = envelope(
+                vec![],
+                json!({"stage":"verified_delivery_alias","intent_id":intent_id}),
+            );
+            alias["receipt_alias"] = json!({"artifact_id":artifact_id,"original_artifact_id":intent["artifact_id"],"intent_id":intent_id,"content_sha256":crate::engine::hash(html)});
+            archive.report_record(&alias).await?;
+        }
+        journal.complete_delivered_run(artifact_id, intent_id)?;
         return Ok(intent);
     }
-    let candidates = gmail.sent_candidates(&subject).await?;
+    let candidates = gmail.sent_candidates(&subject, &today).await?;
     let mut confirmed = None;
     for id in &candidates {
-        let raw = gmail.read_sent(id).await?;
+        let raw = gmail.read_sent(id, &today).await?;
         if verify_mime(&raw, sender, recipients, &subject, html, plain).is_ok() {
             confirmed = Some(id.clone());
             break;
@@ -507,7 +631,7 @@ pub async fn deliver(
             &json!({"message_id":message_id,"code":"observed_existing_sent_message"}),
         )?;
     }
-    let raw = match gmail.read_sent(&message_id).await {
+    let raw = match gmail.read_sent(&message_id, &today).await {
         Ok(raw) => raw,
         Err(_) => {
             return Ok(
