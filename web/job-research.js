@@ -54,7 +54,7 @@
     const actual=await api('/api/job-research/runs/'+encodeURIComponent(id)+'/reports'); if(selected!==id)return; reports=actual;
     $('report-links').replaceChildren();
     for(const report of reports) { const open=el('button',t(report.gates?.ready?'open-report':'open-draft'),'btn'); open.onclick=()=>openReport(report); $('report-links').append(open); }
-    if(opened) { const latest=reports.find(r=>r.id===opened.id); if(latest) { opened=latest; readerStatus(); } }
+    if(opened) { const latest=reports.find(r=>r.id===opened.id); if(latest) { opened={...latest,delivery_status:opened.delivery_status}; readerStatus(); } }
     primary();
     if(busy)timer=setTimeout(()=>{ if(selected===id)showRun(id).then(loadRuns).catch(fail); },1500);
   }
@@ -62,7 +62,8 @@
     if(!opened)return;
     $('report-freshness').textContent=opened.stale?t('stale-report'):opened.freshness==='unverified'?t('freshness-unverified'):'';
     $('deliver-report').hidden=!opened.gates?.ready;
-    $('deliver-report').disabled=opened.stale||opened.freshness!=='verified';
+    const reconcile=['sending','sent_unconfirmed','failed'].includes(opened.delivery_status);
+    $('deliver-report').disabled=opened.delivery_status==='verified'||(!reconcile&&(opened.stale||opened.freshness!=='verified'));
     $('report-gaps').replaceChildren();
     const labels={full_assessment_readback:'improve-assessment',official_market_sources:'improve-market',priority_and_linkedin_checks:'improve-priority',database_manifest_validation:'improve-report'};
     for(const gap of opened.gates?.missing||[]) if(labels[gap]) { const button=el('button',t(labels[gap]),'btn'); button.onclick=()=>improve(opened.id,gap); $('report-gaps').append(button); }
@@ -71,8 +72,10 @@
     opened=report; $('reader').hidden=false; $('report-frame').src='/api/job-research/reports/'+encodeURIComponent(report.id); $('delivery-status').textContent='';
     readerStatus(); $('reader').scrollIntoView({behavior:'smooth'}); $('deliver-report').onclick=()=>sendReport(report.id);
     try { const deliveries=await api('/api/job-research/reports/'+encodeURIComponent(report.id)+'/delivery'); const status=deliveries[0]?.status;
-      if(opened?.id===report.id && status) { $('delivery-status').textContent=t(status==='verified'?'delivery-verified':'delivery-pending'); $('deliver-report').disabled=status==='verified'; $('deliver-report').textContent=t(status==='verified'?'delivery-verified':'verify-delivery'); }
-      else { $('deliver-report').disabled=report.stale||report.freshness!=='verified'; $('deliver-report').textContent=t('send-report'); }
+      if(opened?.id!==report.id)return;
+      opened.delivery_status=status||null; readerStatus();
+      if(status) { $('delivery-status').textContent=t(status==='verified'?'delivery-verified':'delivery-pending'); $('deliver-report').textContent=t(status==='verified'?'delivery-verified':status==='prepared'?'send-report':'verify-delivery'); }
+      else { $('deliver-report').textContent=t('send-report'); }
     } catch(e) { fail(e); }
   }
   async function execute(id) {
@@ -89,7 +92,7 @@
   }
   async function sendReport(id) {
     $('deliver-report').disabled=true;
-    try { const result=await api('/api/job-research/reports/'+encodeURIComponent(id)+'/deliver',{}); $('delivery-status').textContent=t(result.status==='verified'?'delivery-verified':'delivery-pending'); if(selected)await showRun(selected); if(opened?.id===id)await openReport(opened); await loadRuns(); } catch(e) { fail(e); } finally { if($('delivery-status').textContent!==t('delivery-verified'))$('deliver-report').disabled=false; }
+    try { const result=await api('/api/job-research/reports/'+encodeURIComponent(id)+'/deliver',{}); if(opened?.id===id) { $('delivery-status').textContent=t(result.status==='verified'?'delivery-verified':'delivery-pending'); if(selected)await showRun(selected); if(opened?.id===id)await openReport(opened); } await loadRuns(); } catch(e) { fail(e); } finally { if(opened?.id===id)readerStatus(); }
   }
   async function save(path,body) {
     $('settings-error').textContent='';

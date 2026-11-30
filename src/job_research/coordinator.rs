@@ -70,9 +70,9 @@ pub async fn execute(
     let started = Instant::now();
     let mut before = Value::Null;
     let mut after = Value::Null;
-    let mut last = "preflight".to_string();
+    let mut last = "not_started".to_string();
     let mut stage = "preflight".to_string();
-    let mut processed = 0;
+    let mut processed = 0i64;
     let request_budget =
         std::sync::Arc::new(sources::RequestBudget::new(Duration::from_secs(900), 200));
     let work: Result<String> = sources::REQUEST_BUDGET.scope(request_budget.clone(),async {
@@ -201,7 +201,18 @@ pub async fn execute(
             ("job_execution_blocked".to_string(), Some(safe))
         }
     };
-    let diagnostic = json!({"code":code,"error":error,"sqlstate":sqlstate,"failure_stage":if failed {Some(stage)}else{None},"before":before,"after":after,"last_successful_stage":last,"processed":processed,"http_and_model_requests":request_budget.used(),"elapsed_ms":started.elapsed().as_millis(),"resume":{"run_id":id,"action":"inspect_remote_leases_and_readbacks"},"business_status":if code=="required_daily_work_complete" {"COMPLETE"}else{"PARTIAL"}});
+    let observed_events = journal.session_counts(&session)?;
+    if archive
+        .as_ref()
+        .is_some_and(|a| a.profile.role == Role::Weekly)
+    {
+        processed = observed_events["candidate_assessed"].as_i64().unwrap_or(0)
+            + observed_events["priority_checked"].as_i64().unwrap_or(0);
+    }
+    if code == "report_ready_delivery_pending" {
+        last = "report_saved_and_read_back".into();
+    }
+    let diagnostic = json!({"code":code,"error":error,"sqlstate":sqlstate,"failure_stage":if failed {Some(stage)}else{None},"before":before,"after":after,"last_successful_stage":last,"processed":processed,"observed_events":observed_events,"http_and_model_requests":request_budget.used(),"elapsed_ms":started.elapsed().as_millis(),"resume":{"run_id":id,"action":"inspect_remote_leases_and_readbacks"},"business_status":if code=="required_daily_work_complete" {"COMPLETE"}else{"PARTIAL"}});
     journal.finish(
         &id,
         &session,

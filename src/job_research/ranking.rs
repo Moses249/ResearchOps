@@ -444,6 +444,12 @@ pub async fn weekly(
                     },
                 )
                 .await?;
+            journal.event(
+                run,
+                session,
+                "priority_checked",
+                &json!({"country":country,"job_key":c["job_key"]}),
+            )?;
         }
         // Changed eligibility can bring a previously lower-ranked candidate into the required pool.
     }

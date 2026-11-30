@@ -236,6 +236,8 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 
 독립 검토자 `/root/job_workflow_qa`와 새 검토자 `/root/job_workflow_final_audit`가 코드·호출 경로·음성 사례를 검토했다. 새 검토는 사용량 한도로 최종 판정 전에 중단됐다. 지적된 결함에는 수정/회귀 테스트를 추가했으나 최종 독립 PASS는 미확인이다. native claim/commit 함수의 6시간·임대 gate와 전체 ranking finalizer는 운영 메타데이터/코드 검토이며 격리 DB에서 원본 함수를 실행한 증거는 아니다. PostgreSQL CI는 클라이언트 append/finish rollback·실패 관측·최대 두 번 transient 재시도·평가 source batch 변경/CAS·policy 무효화·attempt fence를 실제 실행했다. 공식 자료의 날짜/수치는 현재 ISO 원문 인용을 요구한다. 최종 QA가 남아 있어 phase는 implement로 유지한다. 운영 DB 쓰기·큐 claim·메일 발송·스케줄 변경은 수행하지 않았다.
 
+후속 fresh read-only 검토자 `/root/job_release_readonly_check`는 현재 코드에서 새 P1 결함을 찾지 못했다. 역할/계약·평가/CAS/fence·프로필·우선 검증·시장 원문 proof·보고서 해시·Gmail/API/UI를 검토했고 `provider/main/web/i18n` 회귀 경계도 적용했다. 발견한 보고서 전환 P2 경쟁 상태를 실제 함수의 Node VM으로 독립 재현했고 수정 후 늦은 응답이 현재 보고서의 버튼을 바꾸지 않음을 재검증했다. `delivery_status` 유지와 동일 artifact의 발송 응답 처리도 확인했다. release PASS는 native 큐/순위 통합, 운영 자료 보고서 및 전체 접근성 검증이 남아 보류했다. 주간 진단 수량은 실제 저장된 평가/우선 검증 이벤트에서 집계한다.
+
 ## Checkpoint record
 
 2026-11-29: 유지보수자 @Moses249가 계획 확인 질문에 '응 진행하자'로 답해 commit `11d3cd6`의 한·영 Plan을 승인했다. phase를 design으로 전환. 위 설계와 T1–T10 작업 목록은 검토 대기이며 구현 승인으로 간주하지 않는다.

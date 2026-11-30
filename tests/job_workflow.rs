@@ -15,6 +15,7 @@ fn restart_preserves_runs_and_fences_duplicate_execution() {
     assert!(j.begin(id).is_err());
     j.event(id, &session, "verification", &json!({"task":1}))
         .unwrap();
+    assert_eq!(j.session_counts(&session).unwrap()["verification"], 1);
     assert_eq!(j.recover().unwrap(), 1);
     let recovered = j.detail(id).unwrap();
     assert_eq!(recovered["status"], "PARTIAL");

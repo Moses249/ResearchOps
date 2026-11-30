@@ -154,6 +154,21 @@ impl Journal {
         let raw:Option<String>=self.connection()?.query_row("SELECT payload FROM job_events e WHERE run_id=?1 AND kind='improvement_requested' AND NOT EXISTS(SELECT 1 FROM job_events WHERE run_id=?1 AND kind='improvement_applied') ORDER BY id LIMIT 1",[run],|r|r.get(0)).optional()?;
         raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
     }
+    pub fn session_counts(&self, session: &str) -> Result<Value> {
+        let db = self.connection()?;
+        let mut q =
+            db.prepare("SELECT kind,count(*) FROM job_events WHERE session_id=?1 GROUP BY kind")?;
+        let counts = q
+            .query_map([session], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut value = json!({});
+        for (kind, count) in counts {
+            value[kind] = json!(count);
+        }
+        Ok(value)
+    }
     pub fn record_market_observation(
         &self,
         run: &str,
