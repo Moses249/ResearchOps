@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Docker runtime
 
@@ -113,7 +113,27 @@ After Design confirmation, publish the live AC-tagged checklist on the issue.
 
 ## Verification
 
-Only Docker installation and hello-world execution have been verified. The ResearchOps image/Compose/container runtime has not yet been implemented or verified.
+- **Tester:** fresh read-only `/root/docker_runtime_qa`.
+- **verdict:** PASS for Docker implementation at `d512721`; latest-head CI is rechecked after documentation changes.
+
+| AC | Observed result |
+| --- | --- |
+| 1 | PASS: actual Linux image/health/home and localhost publish; native non-loopback rejection/CLI boundaries |
+| 2 | PASS: actual synthetic research/report retained with identical ID/body after recreation; no user native DB mount |
+| 3 | PASS: wrong Host/Origin and missing CSRF rejected; unchanged Supabase/TLS/pin paths retained regression coverage |
+| 4 | PASS: exported context excluded private/data/.tools/.env canaries; actual UID10001/read-only rootfs/writable data/capability drops; no privileged/host networking/socket |
+| 5 | PASS: fake OAuth callback matches published port; recreation clears session credentials but preserves history; persistent settings explicitly remain follow-up #10 |
+| 6 | PASS: fmt/strict clippy, full gate 81 passed/zero failed/one inherited ignored; all four native PG tests actually ran; Docker/Linux/Windows/PostgreSQL/naming CI passed |
+
+Independent cases covered rootfs denial/data writes, duplicate DB server locking, disconnected execution returning `202 → PARTIAL / database_connection_missing`, invalid CLI options and SIGINT exit0. The reviewer cleaned only their own disposable resources.
+
+Linux CI initially passed every functional case then failed hidden canary cleanup. Adding scoped `-Force` fixed it. The reviewer independently reproduced the original failure on Linux PowerShell7.5.13, verified hidden/ordinary own canaries are removed while an unrelated sentinel remains, and the fixed head passed all CI.
+
+### Dimensions exercised
+
+Applied functional, boundary/negative, persistence, security, interface and recovery checks. Regression applied to CLI dispatch, existing main/agents/HTTP `web::serve` callers, common router/shutdown, job connection protection/startup recovery, context inclusion and bilingual guidance. Production DB writes, real credentials/Gmail, SaaS authentication and production load were outside packaging scope and unexecuted. Container/fixture success is not operational research completion.
+
+The user Docker app actually runs healthy at localhost:8790 on a separate volume. Existing Supabase/native workspaces were not migrated or changed. Backend selection and encrypted persistence proceed separately under #10.
 
 ## Checkpoint record
 
@@ -123,3 +143,5 @@ Only Docker installation and hello-world execution have been verified. The Resea
 2026-11-30: maintainer withdrew the migration proposal and confirmed continuing the original Plan (ㄱ), approving Plan commit 36ea38e. Advanced to design. The Design/T1–T5 above await separate confirmation; implementation approval is not inferred.
 
 2026-11-30: Design and T1–T5 at 2b85f86 approved by @Moses249 in chat (응 그렇게 해줘). Implementation starts; Supabase/archive and credential-memory boundaries remain unchanged.
+
+2026-11-30: implement→test gate passed (full regression and CI); test→release gate passed with fresh independent QA including the Linux cleanup correction. No version/milestone release is implied.

@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Docker 실행 환경
 
@@ -113,7 +113,27 @@ Design 확인 후 이슈에 AC가 붙은 live 체크리스트로 반영한다.
 
 ## Verification
 
-Docker 설치 및 hello-world 실행만 확인했다. ResearchOps 이미지/Compose/컨테이너 운영은 아직 구현·검증하지 않았다.
+- **Tester:** fresh read-only `/root/docker_runtime_qa`.
+- **verdict:** PASS for Docker implementation at `d512721`; latest-head CI is rechecked after documentation changes.
+
+| AC | 실제 결과 |
+| --- | --- |
+| 1 | PASS: Linux 이미지 빌드, `/health`/첫 화면, localhost publish 확인. native 비loopback 거절 및 CLI 옵션 검사 |
+| 2 | PASS: 격리 합성 조사 실행·보고서 생성 후 컨테이너 재생성에서 같은 ID/본문 재조회. 사용자 native DB mount 없음 |
+| 3 | PASS: 잘못된 Host/Origin·누락 CSRF 거절. 기존 Supabase/TLS/pin 경로 무변경 및 회귀 통과 |
+| 4 | PASS: context export에서 private/data/.tools/.env canary 제외. 실제 UID10001, read-only rootfs/data 쓰기, caps 제거, privileged/host network/socket 없음 |
+| 5 | PASS: fake OAuth의 공개 포트 callback 일치, 재생성 후 세션 연결 초기화 및 이력 보존. 신규 영구 설정은 후속 #10으로 명시 |
+| 6 | PASS: fmt/strict clippy, 전체 81 passed/0 failed/1 inherited ignored, 실제 native PostgreSQL 4개 실행. Docker/Linux/Windows/PostgreSQL/naming CI 모두 통과 |
+
+독립 QA는 rootfs 쓰기 거절·data 쓰기 허용, 같은 DB의 두 번째 서버 lock 거절, 연결 없는 실행의 `202 → PARTIAL / database_connection_missing`, 알 수 없는 CLI 옵션 거절, SIGINT 정상 종료(exit0)를 별도 재현했다. 본인이 만든 QA 컨테이너/volume만 정리했다.
+
+Linux CI에서 모든 기능 검사가 통과한 뒤 dotfile canary 정리가 실패한 점을 `-Force`로 수정했다. 검토자는 실제 Linux PowerShell 7.5.13에서 원래 실패를 재현하고 수정 후 자신의 숨김/일반 canary만 삭제되며 무관한 sentinel은 남는 것을 독립 검증했다. 수정 head의 전체 CI도 통과했다.
+
+### Dimensions exercised
+
+기능·경계/음성·데이터 영속성·보안·인터페이스/실패 복구를 적용했다. 회귀는 CLI dispatch, 기존 `web::serve` main/agents/HTTP 호출자, 공통 router·shutdown, job 연결 보호·startup recovery, context 포함 파일 및 한·영 안내에 적용했다. 운영 DB 쓰기·실제 자격 증명/Gmail·SaaS 인증/운영 부하 검사는 Docker 패키징 범위 밖이므로 수행하지 않았다. 컨테이너/fixture 성공을 운영 리서치 완료로 표시하지 않는다.
+
+사용자용 별도 volume의 Docker 앱은 localhost:8790에서 실제 healthy 상태로 실행했다. Supabase 데이터나 기존 native 작업 공간은 이동·변경하지 않았다. DB 선택·암호화 설정 영구 보관은 별도 계획 #10으로 진행한다.
 
 ## Checkpoint record
 
@@ -123,3 +143,5 @@ Docker 설치 및 hello-world 실행만 확인했다. ResearchOps 이미지/Comp
 2026-11-30: 유지보수자가 이전 제안을 철회하고 기존 계획 진행 및 ㄱ으로 commit 36ea38e의 Plan을 승인했다. phase를 design으로 전환한다. 위 Design/T1–T5는 새 확인 대상이며 구현 승인을 추정하지 않는다.
 
 2026-11-30: Design and T1–T5 at 2b85f86 approved by @Moses249 in chat (응 그렇게 해줘). Implementation starts; Supabase/archive and credential-memory boundaries remain unchanged.
+
+2026-11-30: implement→test gate passed (full regression and CI); test→release gate passed with fresh independent QA including the Linux cleanup correction. No version/milestone release is implied.
