@@ -232,6 +232,8 @@ Subsequent hardening connects V2 to an observed same-URL official list and V3 to
 
 A separate explicit layout test rendered the actual private pinned template with 26 synthetic cards, market/outlook data and additional listings. The artifact was approximately 37KB, below 90KB, and observed at desktop and 390px mobile widths. Replacing long outlook URLs with short source links removed mobile overflow: iframe clientWidth/scrollWidth were 274/274. This validates layout, not synthetic facts as operational evidence.
 
+Official market bodies, observed fetch times and reviewed data are archived in REPORT batches with payload readback and preserved in an append-only local event. Reports reference the batch/event/hash proof, which is checked against the original run before a new send. Fixtures cover missing proofs, cross-run references and incorrect hashes. Plain reports retain source URLs too.
+
 Independent reviewers `/root/job_workflow_qa` and fresh `/root/job_workflow_final_audit` inspected code, callers and negative cases. The fresh audit ended at a usage limit before its final verdict. Reported defects received fixes/regressions, but final independent PASS remains unconfirmed. Native claim/commit six-hour/lease gates and the full ranking finalizer were metadata/code-reviewed, not executed as original functions in an isolated database. PostgreSQL CI actually ran client append/finish rollback, failure observations, two transient retries, assessment source-batch/CAS, policy invalidation and attempt fencing. Official numeric/date citations currently require literal ISO source labels. The phase stays implement pending final QA. No production writes, queue claims, email sends or schedule changes were performed.
 
 ## Checkpoint record

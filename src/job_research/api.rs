@@ -557,6 +557,8 @@ async fn reports(State(s): State<JobState>, Path(id): Path<String>) -> Result<Js
                 let artifact = s
                     .journal
                     .artifact(item["id"].as_str().unwrap_or_default())?;
+                s.journal
+                    .verify_market_observation(&id, &artifact["gates"]["market_observation"])?;
                 let pins = archive.preflight().await?;
                 let remote = run["remote_id"]
                     .as_str()

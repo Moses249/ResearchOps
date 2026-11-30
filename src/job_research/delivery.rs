@@ -507,6 +507,10 @@ pub async fn deliver<A: DeliveryArchive>(
         .as_str()
         .context("report preparation ID missing")?;
     if !reconciling {
+        journal.verify_market_observation(
+            a["run_id"].as_str().context("report run missing")?,
+            &a["gates"]["market_observation"],
+        )?;
         ensure!(
             super::policy::report_date_gate(
                 run["seed_as_of"].as_str().unwrap_or_default(),
@@ -577,7 +581,7 @@ pub async fn deliver<A: DeliveryArchive>(
             vec![],
             json!({"stage":"report_prepared","intent_id":intent_id}),
         );
-        prepared["report"] = json!({"artifact_id":artifact_id,"preparation_id":remote,"report_as_of":today,"subject":subject,"sender":sender,"recipients":recipients,"html":html,"plain":plain,"manifest":manifest,"template_hash":a["template_hash"]});
+        prepared["report"] = json!({"artifact_id":artifact_id,"preparation_id":remote,"report_as_of":today,"subject":subject,"sender":sender,"recipients":recipients,"html":html,"plain":plain,"manifest":manifest,"template_hash":a["template_hash"],"market_observation":a["gates"]["market_observation"]});
         archive.report_record(&prepared).await?;
         journal.delivery(intent_id)?;
         // Refresh credentials before the final proof check, not after a long Sent scan.
@@ -605,6 +609,10 @@ pub async fn deliver<A: DeliveryArchive>(
             archive.validate_manifest(remote, &manifest).await?,
             "manifest became stale before send"
         );
+        journal.verify_market_observation(
+            a["run_id"].as_str().context("report run missing")?,
+            &a["gates"]["market_observation"],
+        )?;
         journal.claim_delivery(intent_id)?;
         match gmail.send(&mime_data).await {
             Ok(id) => {

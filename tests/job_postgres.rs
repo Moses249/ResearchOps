@@ -101,6 +101,15 @@ async fn isolated_postgres_rolls_back_rejected_finish_and_preserves_failure_obse
     .unwrap();
     assert_eq!(state, ("retry".into(), None));
     assert!(archive.claim_verification(Country::CA).await.is_err());
+    let market = researchops::job_research::coordinator::envelope(
+        Vec::new(),
+        json!({"synthetic_market":"actual fixture archive"}),
+    );
+    assert!(archive.market_record(&market).await.is_err());
+    let mut weekly = archive.clone();
+    weekly.profile.role = researchops::job_research::types::Role::Weekly;
+    let market_batch = weekly.market_record(&market).await.unwrap();
+    assert_eq!(weekly.batch_readback(&market_batch).await.unwrap(), market);
     assessment_provenance(&archive, &pool, &s).await;
     sqlx::raw_sql(&format!("DROP SCHEMA {s} CASCADE"))
         .execute(&pool)

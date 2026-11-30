@@ -232,6 +232,8 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 
 실제 고정 템플릿에 합성 카드 26개·시장/전망·추가 공고를 넣은 명시적 layout test를 별도로 실행했다. 약 37KB로 90KB 미만이고 desktop 및 mobile 390px에서 관측했다. 전망 표의 긴 URL로 발생한 모바일 가로 넘침을 짧은 출처 링크로 수정했으며 iframe의 clientWidth/scrollWidth가 각각 274/274임을 확인했다. 이는 서식 확인이며 합성 수치는 운영 근거가 아니다.
 
+시장 원문·실제 조회 시각·검증한 자료를 REPORT archive에 저장하고 payload를 재조회하며, 같은 내용을 append-only 로컬 이벤트에도 보존한다. 보고서는 해당 batch/event/hash proof를 참조하고 신규 발송 전에 같은 실행의 저장 근거인지 재검사한다. 누락된 proof, 다른 실행의 proof, 잘못된 hash가 발송/검증을 통과하지 못하는 fixture를 추가했다. 평문 보고서에도 출처 URL을 보존한다.
+
 독립 검토자 `/root/job_workflow_qa`와 새 검토자 `/root/job_workflow_final_audit`가 코드·호출 경로·음성 사례를 검토했다. 새 검토는 사용량 한도로 최종 판정 전에 중단됐다. 지적된 결함에는 수정/회귀 테스트를 추가했으나 최종 독립 PASS는 미확인이다. native claim/commit 함수의 6시간·임대 gate와 전체 ranking finalizer는 운영 메타데이터/코드 검토이며 격리 DB에서 원본 함수를 실행한 증거는 아니다. PostgreSQL CI는 클라이언트 append/finish rollback·실패 관측·최대 두 번 transient 재시도·평가 source batch 변경/CAS·policy 무효화·attempt fence를 실제 실행했다. 공식 자료의 날짜/수치는 현재 ISO 원문 인용을 요구한다. 최종 QA가 남아 있어 phase는 implement로 유지한다. 운영 DB 쓰기·큐 claim·메일 발송·스케줄 변경은 수행하지 않았다.
 
 ## Checkpoint record

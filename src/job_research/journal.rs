@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::{
@@ -153,6 +153,37 @@ impl Journal {
     pub fn pending_improvement(&self, run: &str) -> Result<Option<Value>> {
         let raw:Option<String>=self.connection()?.query_row("SELECT payload FROM job_events e WHERE run_id=?1 AND kind='improvement_requested' AND NOT EXISTS(SELECT 1 FROM job_events WHERE run_id=?1 AND kind='improvement_applied') ORDER BY id LIMIT 1",[run],|r|r.get(0)).optional()?;
         raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
+    }
+    pub fn record_market_observation(
+        &self,
+        run: &str,
+        session: &str,
+        payload: &Value,
+    ) -> Result<Value> {
+        self.event(run, session, "market_observation", payload)?;
+        let (id,actual):(i64,String)=self.connection()?.query_row("SELECT id,payload FROM job_events WHERE run_id=?1 AND session_id=?2 AND kind='market_observation' ORDER BY id DESC LIMIT 1",params![run,session],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        ensure!(
+            serde_json::from_str::<Value>(&actual)? == *payload,
+            "market observation local readback mismatch"
+        );
+        Ok(
+            json!({"event_id":id,"sha256":crate::engine::hash(&actual),"remote_batch_id":payload["remote_batch_id"]}),
+        )
+    }
+    pub fn verify_market_observation(&self, run: &str, proof: &Value) -> Result<()> {
+        let id = proof["event_id"]
+            .as_i64()
+            .context("market observation proof missing")?;
+        let actual:String=self.connection()?.query_row("SELECT payload FROM job_events WHERE id=?1 AND run_id=?2 AND kind='market_observation'",params![id,run],|r|r.get(0))?;
+        ensure!(
+            proof["sha256"] == crate::engine::hash(&actual),
+            "market observation proof mismatch"
+        );
+        ensure!(
+            proof["remote_batch_id"] == serde_json::from_str::<Value>(&actual)?["remote_batch_id"],
+            "market archive reference mismatch"
+        );
+        Ok(())
     }
     pub fn event(&self, run: &str, session: &str, kind: &str, payload: &Value) -> Result<()> {
         let mut db = self.connection()?;

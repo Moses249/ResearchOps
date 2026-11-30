@@ -458,7 +458,19 @@ pub async fn weekly(
         status["coverage_status"] == "full_assessment",
         "ranking coverage incomplete"
     );
-    let market = market::collect(&archive.profile, provider, &rankings).await?;
+    let observation = market::collect(&archive.profile, provider, &rankings).await?;
+    let mut market_payload = envelope(
+        Vec::new(),
+        json!({"method":"official_market_observation","preparation_id":id}),
+    );
+    market_payload["market_observation"] = json!(observation);
+    let market_batch = archive.market_record(&market_payload).await?;
+    let market_proof = journal.record_market_observation(
+        run,
+        session,
+        &json!({"remote_batch_id":market_batch,"payload":market_payload}),
+    )?;
+    let market = observation.data;
     let cards = report::cards_from_rankings(&rankings)?;
     let template = archive.template().await?;
     let pins = archive.preflight().await?;
@@ -523,6 +535,6 @@ pub async fn weekly(
         "rendered manifest rejected"
     );
     let input_hash = crate::engine::hash(&json!({"rankings":rankings,"market":market}).to_string());
-    journal.save_artifact(ArtifactRecord {run,input_hash:&input_hash,template_hash:pins["template_sha256"].as_str().context("template pin readback missing")?,html:&artifact.html,plain:&artifact.plain,manifest:&artifact.manifest,gates:&json!({"ready":true,"date_gate":gate,"ranking_sha256":crate::engine::hash(&rankings.to_string()),"database_manifest_validated":true,"delivery":"not_sent"})})?;
+    journal.save_artifact(ArtifactRecord {run,input_hash:&input_hash,template_hash:pins["template_sha256"].as_str().context("template pin readback missing")?,html:&artifact.html,plain:&artifact.plain,manifest:&artifact.manifest,gates:&json!({"ready":true,"date_gate":gate,"ranking_sha256":crate::engine::hash(&rankings.to_string()),"market_observation":market_proof,"database_manifest_validated":true,"delivery":"not_sent"})})?;
     Ok("report_ready_delivery_pending".into())
 }

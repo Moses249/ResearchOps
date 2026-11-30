@@ -101,6 +101,22 @@ fn report_bodies_and_proof_events_are_append_only_and_hash_checked() {
     .unwrap();
     assert!(journal.artifact(&id).is_err());
 }
+#[test]
+fn market_snapshot_proof_requires_the_original_run_and_actual_readback_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let j = Journal::open(&dir.path().join("market.db")).unwrap();
+    let run = j.create("weekly", "2026-11-30").unwrap();
+    let id = run["id"].as_str().unwrap();
+    let proof=j.record_market_observation(id,"fixture",&json!({"source":"https://example.org/official","body":"Observed 2026-10 5.0","fetched_at":1})).unwrap();
+    j.verify_market_observation(id, &proof).unwrap();
+    let other = j.create("weekly", "2026-11-30").unwrap();
+    assert!(j
+        .verify_market_observation(other["id"].as_str().unwrap(), &proof)
+        .is_err());
+    let mut forged = proof;
+    forged["sha256"] = json!("model-generated-claim");
+    assert!(j.verify_market_observation(id, &forged).is_err());
+}
 #[tokio::test]
 async fn model_auth_failure_remains_infrastructure_and_can_recover_after_reconnection() {
     use researchops::{

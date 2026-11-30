@@ -162,6 +162,19 @@ impl Archive {
         );
         Ok(batch)
     }
+    pub async fn market_record(&self, payload: &Value) -> Result<String> {
+        self.permit(Country::KR, Operation::Finalize)?;
+        let batch: String =
+            sqlx::query_scalar(&format!("SELECT {}.append_batch('REPORT',$1)", self.schema))
+                .bind(payload)
+                .fetch_one(&self.pool)
+                .await?;
+        ensure!(
+            self.batch_readback(&batch).await? == *payload,
+            "market observation readback mismatch"
+        );
+        Ok(batch)
+    }
     /// An unsuccessful fresh check cannot retain an earlier active recommendation.
     pub async fn invalidate_priority_assessment(
         &self,

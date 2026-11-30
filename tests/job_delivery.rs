@@ -168,6 +168,7 @@ mod wire {
         let template = json!({"section_order":SECTION_ORDER,"frame":"<main>{{CONTENT}}</main>","h1":"<h1>{{TITLE}}</h1>","h2":"<h2>{{HEADING}}</h2>","paragraph":"<p>{{CONTENT}}</p>","normal_table":"<table>{{ROWS}}</table>","normal_td":"<td>{{CONTENT}}</td>"});
         // Synthetic artifact and archive gates only: this is not production report evidence.
         let artifact = draft(&template, date, &[]).unwrap();
+        let market_proof=journal.record_market_observation(id,"fixture",&json!({"synthetic":true,"source":"https://example.org/fixture","body":"Synthetic fixture only"})).unwrap();
         let saved = journal
             .save_artifact(ArtifactRecord {
                 run: id,
@@ -176,7 +177,7 @@ mod wire {
                 html: &artifact.html,
                 plain: &artifact.plain,
                 manifest: &artifact.manifest,
-                gates: &json!({"ready":true,"ranking_sha256":researchops::engine::hash("[]")}),
+                gates: &json!({"ready":true,"ranking_sha256":researchops::engine::hash("[]"),"market_observation":market_proof}),
             })
             .unwrap();
         let profile:JobProfile=serde_json::from_value(json!({"id":"synthetic","version":"1","role":"weekly","project_ref":"xxxxxxxxxxxxxxxxxxxx","schema":"fixture_jobs","contract":{"version":"v2.0","md5":format!("{:x}",md5::compute("synthetic execution"))},"template":{"version":"report-template-v2","md5":format!("{:x}",md5::compute("synthetic template"))},"sources":[],"target_roles":["Platform"],"excluded_employers":[],"personal_context":"Synthetic only","allowed_sender":"sender@example.org","allowed_recipients":["recipient@example.org"],"allow_operations":true,"allow_delivery":true})).unwrap();
@@ -408,5 +409,27 @@ mod wire {
                 .count(),
             1
         );
+    }
+    #[tokio::test]
+    async fn missing_market_snapshot_proof_blocks_a_new_send() {
+        let (_dir, journal, archive, artifact, run) = fixture(false);
+        let a = journal.artifact(&artifact).unwrap();
+        let unproven = journal
+            .save_artifact(ArtifactRecord {
+                run: &run,
+                input_hash: "unproven",
+                template_hash: a["template_hash"].as_str().unwrap(),
+                html: a["html"].as_str().unwrap(),
+                plain: a["plain"].as_str().unwrap(),
+                manifest: &a["manifest"],
+                gates: &json!({"ready":true,"ranking_sha256":researchops::engine::hash("[]")}),
+            })
+            .unwrap();
+        let mut gmail = Gmail::from_fixture("http://127.0.0.1:9", "sender@example.org").unwrap();
+        let error = deliver(&archive, &journal, &mut gmail, &unproven)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("market observation proof"));
+        assert!(journal.artifact_deliveries(&unproven).unwrap().is_empty());
     }
 }
