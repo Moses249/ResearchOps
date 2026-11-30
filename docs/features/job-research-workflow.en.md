@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** test · owner @Moses249 · release unassigned
 
 # Job research workflow
 
@@ -250,6 +250,39 @@ This record supersedes the earlier lack of local PostgreSQL/native-function exec
 - Local bilingual keyboard checks covered connection-dialog Enter/Tab/Escape and focus return, opening a stored synthetic report, and improvement requests leading to missing-connection guidance. Synthetic reports remain incomplete and are not operational evidence.
 
 Fresh independent QA and follow-up PR CI verdicts are recorded separately. External account setup, operational report generation and real email delivery remain unexecuted.
+
+### Independent final verification — 2026-11-30
+
+- **Tester:** `/root/job_native_final_qa` (fresh read-only).
+- **verdict:** PASS — software fixture scope at `6f3a1e5`; release transition awaits PR #6 CI.
+- The ATS-alias P2 was fixed; the reviewer independently reran policy boundaries and native weekly ranking. No remaining P1/P2 findings.
+
+| AC | Result and boundary/negative evidence |
+| --- | --- |
+| 1–2 | PASS: pin/role negatives retained; safe profile defaults and fingerprint invalidation |
+| 3–5 | PASS: native six-hour/lease/concurrency/stale-token/atomic rollback/replay/partial-page execution |
+| 6 | PASS: native separate verified/application payload, observation time/hash, retained failure rollback |
+| 7–8 | PASS: evidence/eligibility/score boundaries retained; official-host call paths inspected |
+| 9 | PASS: full assessment/priority prerequisites; retained stale/CAS/fence regressions |
+| 10 | PASS: native 10/10/3/3, CA disjointness, ATS dedup, manifest tampering and new-source invalidation |
+| 11 | PASS: preparation-date conflict; independently rejected prior-day finalized report |
+| 12–14 | PASS (fixtures): market/render/MIME/outbox evidence retained; operational generation/delivery unexecuted |
+| 15 | PASS (exercised fixture/disconnected UI): bilingual keyboard/focus return/stored report/improvement dialog |
+| 16 | PASS: timeout/budget/redaction/SSRF coverage; restricted official redirects |
+| 17 | PASS (fixtures): 79 passed/zero failed/one explicit ignored, all four native PG tests executed; independent negatives added |
+
+Independent SQL additionally rejected short TOP without limitations, verified failed finalization left zero rows, accepted shortage with search evidence/reason, and rejected a prior-day report. The disposable QA schema was removed and its absence verified.
+
+#### Dimensions exercised
+
+| Dimension | Application / evidence |
+| --- | --- |
+| Functional, boundary, negative | Applied: AC table and retained gate regressions |
+| Concurrency and data integrity | Applied: claims/leases/atomic rollback/latest inputs/CAS/fences |
+| Interface and failure recovery | Applied: native functions/generated score/manifest and Gmail fixtures |
+| Security and accessibility | Applied: role/secrets/hosts/redirects and exercised keyboard flow |
+| Regression | Applied: daily verify/prepare, weekly assessment/priority/corroboration, persistence/profile fingerprints, report handoff, separate LinkedIn fetch |
+| Production load and live delivery | Skipped: outside production execution/send authorization; no load or real-account completion claim |
 
 ## Checkpoint record
 

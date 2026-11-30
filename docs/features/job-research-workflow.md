@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** test · owner @Moses249 · release unassigned
 
 # 일자리 리서치 워크플로
 
@@ -250,6 +250,39 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 - 실제 로컬 UI에서 한국어/영어 연결 창 Enter/Tab/Escape 및 초점 복귀, 저장된 합성 보고서 열기, 보완 요청→연결 누락 안내를 확인했다. 합성 보고서는 계속 미완료이며 운영 자료로 승격하지 않았다.
 
 새 독립 QA와 후속 PR CI 판정은 별도로 기록한다. 실제 외부 계정 연결·운영 보고서 생성·메일 발송은 아직 수행하지 않았다.
+
+### 독립 최종 검증 — 2026-11-30
+
+- **Tester:** `/root/job_native_final_qa` (fresh read-only).
+- **verdict:** PASS — software fixture scope at `6f3a1e5`; PR #6 CI 확인 전 release 전환 금지.
+- 발견한 ATS 별칭 중복 P2를 수정했고, 검토자가 정책 경계 및 native weekly 순위 테스트를 독립 재실행했다. 남은 P1/P2 없음.
+
+| AC | 결과 및 경계/음성 사례 |
+| --- | --- |
+| 1–2 | PASS: pin/역할 거절 회귀 유지; 새 프로필 필드의 기본값과 fingerprint 무효화 확인 |
+| 3–5 | PASS: native 6시간/임대 만료/동시 claim/stale token/원자 rollback/replay/부분 페이지 실제 실행 |
+| 6 | PASS: native verified/application 분리 payload 수락, 관측 시각/hash 및 기존 실패 rollback |
+| 7–8 | PASS: 근거/적격성/점수 경계 회귀 유지; 공식 호스트 제한 호출 경로 확인 |
+| 9 | PASS: 전체 평가/우선 검증 누락 차단, 기존 stale/CAS/fence 회귀 |
+| 10 | PASS: native 10/10/3/3, CA 중복 방지, ATS 별칭 dedup, manifest 변조/새 원본 무효화 |
+| 11 | PASS: 준비 날짜 변경 거절, 독립 SQL로 전날 확정 보고서 거절 |
+| 12–14 | PASS (fixture): 시장/render/MIME/outbox 증거 유지; 운영 생성/전달 미실행 |
+| 15 | PASS (검사한 fixture/연결 누락 UI): 한·영 키보드/초점 복귀/저장 보고서/보완 창 |
+| 16 | PASS: timeout/budget/redaction/SSRF 회귀, 공식 redirect 호스트 교집합 |
+| 17 | PASS (fixture): 전체 79 passed/0 failed/1 explicit ignored, native PG 4개 실제 실행; 독립 음성 사례 추가 |
+
+독립 SQL 추가 사례: 부족한 TOP에서 한계 기록 누락 거절, 확정 실패 후 순위 0개(rollback), 보충 검색/한계 기록 후 짧은 목록 수락, 전날 보고서 거절. QA 전용 schema 삭제와 부재를 확인했다.
+
+#### Dimensions exercised
+
+| 차원 | 적용/근거 |
+| --- | --- |
+| 기능·경계·음성 | 적용: 위 AC별 결과와 기존 회귀 gate |
+| 동시성·데이터 무결성 | 적용: claim/lease/원자 rollback/최신 입력/CAS/fence |
+| 인터페이스·실패 복구 | 적용: 실제 native 함수/생성 score/manifest와 Gmail fixture |
+| 보안·접근성 | 적용: 역할/비밀/호스트/redirect 및 검사한 키보드 흐름 |
+| 회귀 | 적용: daily verify/prepare, weekly assessment/priority/corroboration, save_assessment와 profile fingerprint, report handoff, LinkedIn 별도 fetch 호출 경로 |
+| 운영 부하·실계정 전달 | 미적용: 운영 실행/발송 권한 범위 밖; 성능/실계정 완료를 주장하지 않음 |
 
 ## Checkpoint record
 
