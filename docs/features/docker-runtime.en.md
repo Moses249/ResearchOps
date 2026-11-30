@@ -1,4 +1,4 @@
-> **phase:** planning · owner @Moses249 · release unassigned
+> **phase:** design · owner @Moses249 · release unassigned
 
 # Docker runtime
 
@@ -45,7 +45,71 @@ No milestone/version is assigned; PRs target `dev`. Propose localhost port 8790 
 
 ## Design
 
-To be written after Plan confirmation.
+### Runtime and interfaces
+
+Preserve the existing queue, journal, recovery and credential policies from [Project Design](../project/Design.md). Compose has one app service; the database remains the existing Supabase project. Add no local PostgreSQL service or production migration.
+
+- Explicit `serve --container` alone selects internal `0.0.0.0` listening. Keep the existing `web::serve(db, addr)` loopback check and native CLI defaults; a separate container entry point reuses the common router without breaking callers.
+- Publish fixed `127.0.0.1:8790:8790`. Keep Host/Origin/CSRF and Supabase validation unchanged. Browser and Google callback instructions use `http://127.0.0.1:8790`.
+- Default image command uses `/var/lib/researchops/researchops.db` with `serve --container --port 8790`. Existing CLI commands remain available. Add no security-disable environment variable.
+
+### Image, persistence and process
+
+Use an official Rust builder and Debian slim runtime in a multi-stage build, pinning verified versions/digests during implementation and building with `Cargo.lock` and `cargo build --locked --release`. No new Rust dependency is needed. Runtime contains the binary, CA certificates and curl for health checks.
+
+Use a default-deny `.dockerignore` allowing only Cargo manifests/lock, `src`, `web`, `migrations`, included synthetic example and Dockerfile. Do not copy the whole workspace. Exclude `.git`, `.tools`, `private`, `data`, attachments, recovery files, databases and environment files even from builder context.
+
+Use a fixed nonroot UID/GID and an owned `/var/lib/researchops` directory so a new named volume retains writable ownership. Compose uses read-only rootfs, writable data volume, bounded `/tmp` tmpfs, `cap_drop: ALL`, `no-new-privileges`, and `init: true`. No Docker socket, privileged mode or host networking.
+
+Stop with SIGINT and a 30-second grace period to use the existing Axum Ctrl+C shutdown path. Existing startup recovery marks interrupted work incomplete; termination never implies business completion. Normal `docker compose down` retains the volume. Rollback stops the new container and keeps the previous native workspace unchanged.
+
+### Configuration and user flow
+
+Load the private profile from a host file through the existing UI into session memory. Do not automatically store/inject profiles, DB URLs, API keys or OAuth tokens into image/volume/Compose environment. Public Compose has no production identifiers or secrets. Restart requires reconnection, and the existing UI explains missing connections. Document an optional read-only mount for a non-secret CA certificate when needed; do not bake host paths into the image.
+
+### Impact
+
+| Files | Responsibility |
+| --- | --- |
+| `Dockerfile`, `.dockerignore` | Pinned stages, minimal context, nonroot user/data path |
+| `compose.yaml` | Localhost publish, volume, health, process/security settings |
+| `src/main.rs`, `src/web.rs` | Explicit container listen option/common router; native protection |
+| `tests/http.rs` | Native non-loopback rejection/defaults and API regressions |
+| `scripts/check-docker.ps1` | Actual health/API/security/recreation checks in a unique Compose project |
+| `.github/workflows/docker.yml` | Image build and isolated smoke CI |
+| `README.md`, `docs/integrations/docker.md`, `docs/integrations/docker.en.md` | Bilingual startup/connections/shutdown/restart/recovery |
+| `docs/features/docker-runtime.md`, `docs/features/docker-runtime.en.md` | Design and observed verification evidence |
+
+The job SQL/OAuth/assessment/report logic, database schemas and Cargo dependencies are read-only dependencies for this change. Update Impact before expanding scope.
+
+### AC mapping and verification strategy
+
+| AC | Design and performed checks to add |
+| --- | --- |
+| 1 | Native non-loopback rejection/default regression; actual image build, Compose health/home, published-address inspect |
+| 2 | Actual synthetic research/report in isolated volume → container recreation → identical ID/content readback; no native PC DB mount |
+| 3 | Compare valid localhost mutations against wrong Host/Origin/missing CSRF; retain unchanged Supabase adapter regressions |
+| 4 | Context export/image inspection excludes secret canaries; verify actual UID, rootfs read-only/data writable, capabilities/security |
+| 5 | Set a synthetic session connection; recreation clears configured state while retaining history. Check Google callback port with fake OAuth configuration without real authorization/email |
+| 6 | fmt/strict clippy/regressions and Docker smoke CI, fresh read-only QA, bilingual documentation. Fixture success is distinct from operational completion |
+
+Smoke checks use unique project/port/volume resources and remove only their own resources, never the user's runtime volume. Production load, SaaS authentication and public deployment are out of scope.
+
+### Alternatives and rationale
+
+Host networking and privileged containers are unnecessary. Copying the remote database changes identity/policy/permission boundaries and is outside the chosen scope. Prefer an explicit container listening option over an extra reverse proxy/forwarding process, retaining a single Rust process and common router.
+
+### Proposed task decomposition
+
+After Design confirmation, publish the live AC-tagged checklist on the issue.
+
+| Task | Deliverable | AC |
+| --- | --- | --- |
+| T1 | Container entry point/native protection/regressions | 1, 3, 5 |
+| T2 | Minimal context/nonroot image | 1, 2, 4 |
+| T3 | Localhost Compose/volume/health/shutdown | 1, 2, 5 |
+| T4 | Actual isolated Docker smoke/CI/independent QA | 1–6 |
+| T5 | Bilingual connections/recovery instructions and verification record | 1–6 |
 
 ## Verification
 
@@ -54,3 +118,6 @@ Only Docker installation and hello-world execution have been verified. The Resea
 ## Checkpoint record
 
 2026-11-30: maintainer requested Docker setup, completed reboot, and selected retaining the existing Supabase database. Approval of this new runtime Plan is recorded separately.
+
+
+2026-11-30: maintainer withdrew the migration proposal and confirmed continuing the original Plan (ㄱ), approving Plan commit 36ea38e. Advanced to design. The Design/T1–T5 above await separate confirmation; implementation approval is not inferred.

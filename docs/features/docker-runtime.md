@@ -1,4 +1,4 @@
-> **phase:** planning · owner @Moses249 · release unassigned
+> **phase:** design · owner @Moses249 · release unassigned
 
 # Docker 실행 환경
 
@@ -45,7 +45,71 @@ Docker Desktop/Compose와 Linux 엔진은 이 PC에서 실제 검증했다. 검�
 
 ## Design
 
-Plan 확인 후 작성한다.
+### 실행 방식과 인터페이스
+
+[Project Design](../project/Design.md)의 기존 큐·journal·복구·자격 증명 정책을 유지한다. Compose에는 앱 서비스 하나만 둔다. DB는 기존 Supabase이며 로컬 PostgreSQL 서비스나 운영 migration을 추가하지 않는다.
+
+- `serve --container`를 명시적으로 선택한 경우에만 컨테이너 내부 `0.0.0.0` 리스닝을 허용한다. 기존 `web::serve(db, addr)`와 기본 CLI는 loopback 검사를 그대로 유지하고, 별도 컨테이너 진입점에서 공통 router를 재사용한다. 기존 호출자의 API를 깨지 않는다.
+- Compose는 `127.0.0.1:8790:8790`을 고정 공개한다. `Host`/`Origin`/CSRF 규칙과 Supabase 연결 검증은 변경하지 않는다. 브라우저와 Google OAuth callback 모두 `http://127.0.0.1:8790`을 기준으로 안내한다.
+- Dockerfile의 기본 명령은 `/var/lib/researchops/researchops.db`를 사용해 `serve --container --port 8790`을 실행한다. CLI의 다른 기존 명령은 계속 사용할 수 있다. 보안 검사를 끄는 환경 변수는 추가하지 않는다.
+
+### 이미지·저장·프로세스
+
+Rust builder와 Debian slim runtime의 multi-stage build를 사용한다. 구현 때 확인한 공식 이미지 버전/digest와 `Cargo.lock`, `cargo build --locked --release`를 고정한다. 새 Rust 라이브러리는 필요하지 않다. runtime에는 실행 파일·CA 인증서·healthcheck에 필요한 curl만 둔다.
+
+`.dockerignore`는 기본 제외 후 Cargo manifest/lock, `src`, `web`, `migrations`, 포함되는 합성 example, Dockerfile만 허용하는 목록으로 작성한다. `COPY . .`로 전체 작업 공간을 복사하지 않는다. `.git`, `.tools`, `private`, `data`, 첨부·복구·DB·환경 파일은 builder에도 전송하지 않는다.
+
+runtime UID/GID는 고정 비root 사용자다. `/var/lib/researchops`를 해당 사용자 소유로 만들어 named volume이 초기화될 때 쓰기 권한을 유지한다. Compose는 read-only root filesystem, 쓰기 가능한 데이터 volume, 제한된 `/tmp` tmpfs, `cap_drop: ALL`, `no-new-privileges`, `init: true`를 사용한다. Docker socket/privileged/host network는 사용하지 않는다.
+
+중지는 `SIGINT`와 30초 유예를 사용하여 기존 Axum Ctrl+C graceful shutdown 경로를 따른다. 중간 조사 중 프로세스가 종료되면 기존 journal startup recovery가 미완료로 복구한다. 자동으로 업무 완료 처리하지 않는다. `docker compose down`은 named volume을 유지한다. rollback은 새 컨테이너 중지 후 기존 native 앱을 계속 사용하는 방식이며 기존 DB를 교체하지 않는다.
+
+### 설정과 사용자 흐름
+
+실제 비공개 프로필은 호스트에서 파일을 선택해 앱 메모리에 불러온다. image/volume/Compose 환경에 프로필·DB URL·API 키·OAuth 토큰을 자동 저장하거나 주입하지 않는다. 공개 Compose에는 비밀이나 production 식별자를 넣지 않는다. 세션 재시작 후 연결 재입력이 필요하며 미연결 이유는 기존 UI가 표시한다. 컨테이너용 인증서가 필요하면 비밀이 아닌 인증서만 별도로 read-only mount하는 방법을 문서에 적고 호스트 경로를 image에 넣지 않는다.
+
+### Impact
+
+| 파일 | 책임 |
+| --- | --- |
+| `Dockerfile`, `.dockerignore` | 고정한 builder/runtime, 최소 context, 비root 및 data 경로 |
+| `compose.yaml` | localhost 포트, named volume, healthcheck, 프로세스/권한 설정 |
+| `src/main.rs`, `src/web.rs` | 명시적 container 리스닝 옵션과 공통 router 재사용; native 기본 보호 |
+| `tests/http.rs` | native 비loopback 거절/기본 동작/기존 API 회귀 |
+| `scripts/check-docker.ps1` | 고유한 격리 Compose 프로젝트의 실제 health/API/권한/재생성 검사 |
+| `.github/workflows/docker.yml` | Docker 이미지 빌드와 격리 smoke 검증 |
+| `README.md`, `docs/integrations/docker.md`, `docs/integrations/docker.en.md` | 한·영 실행/연결/중지/재시작/복구 안내 |
+| `docs/features/docker-runtime.md`, `docs/features/docker-runtime.en.md` | 설계 및 관측한 검증 기록 |
+
+`job_research` SQL/OAuth/평가/보고서 로직, DB schema와 Cargo 의존성은 읽기 대상이며 이번 변경 대상이 아니다. 새로운 영향이 발견되면 먼저 표를 갱신한다.
+
+### AC 매핑과 검증 전략
+
+| AC | 설계와 수행할 검증 |
+| --- | --- |
+| 1 | 기본 native loopback 거절 테스트, 실제 image 빌드, Compose health와 home 응답, publish address inspect |
+| 2 | 격리 volume에서 실제 합성 조사 실행/보고서 생성 → 컨테이너 재생성 → 동일 ID·내용 재조회. native PC DB는 mount하지 않음 |
+| 3 | 올바른 localhost 요청과 잘못된 Host/Origin/누락 CSRF 요청 비교. Supabase adapter는 변경하지 않고 기존 회귀 유지 |
+| 4 | build context export 및 image 파일 목록에 canary 비밀이 없음을 확인; 실제 UID, rootfs 읽기전용/data 쓰기, capability/security inspect |
+| 5 | 합성 canary 연결을 세션에 설정하고 재생성 후 configured=false 및 이력 보존 확인; Google start의 callback 포트를 격리 fake OAuth 설정으로 확인하고 실제 인증/발송하지 않음 |
+| 6 | fmt/strict clippy/회귀와 Docker smoke CI, fresh read-only QA 및 한·영 문서 점검. fixture 성공과 운영 조사/발송은 구분 |
+
+Docker smoke는 고유 Compose 프로젝트/포트/volume을 사용하고 검사로 만든 자원만 정리한다. 사용자의 runtime volume은 삭제하지 않는다. 운영 부하/SaaS 인증/공개 배포는 이번 검증 대상이 아니다.
+
+### 대안과 선택
+
+호스트 네트워크 공유나 privileged container는 필요하지 않아 사용하지 않는다. 원격 DB를 로컬 DB로 복제하면 이력·정책·권한 경계가 달라지므로 선택한 범위에서 제외한다. 별도 reverse proxy/port-forward 프로세스 대신 명시적인 container 리스닝 옵션을 두어 단일 Rust 프로세스와 기존 router를 유지한다.
+
+### 제안 작업 분해
+
+Design 확인 후 이슈에 AC가 붙은 live 체크리스트로 반영한다.
+
+| 작업 | 산출물 | AC |
+| --- | --- | --- |
+| T1 | container 진입점과 native 보호/회귀 | 1, 3, 5 |
+| T2 | 최소 build context와 비root 이미지 | 1, 2, 4 |
+| T3 | localhost Compose·named volume·health/중지 | 1, 2, 5 |
+| T4 | 실제 Docker 격리 smoke·CI·독립 QA | 1–6 |
+| T5 | 한·영 실행/연결/복구 안내와 검증 기록 | 1–6 |
 
 ## Verification
 
@@ -54,3 +118,6 @@ Docker 설치 및 hello-world 실행만 확인했다. ResearchOps 이미지/Comp
 ## Checkpoint record
 
 2026-11-30: 유지보수자가 Docker 설치/설정을 요청하고 재부팅을 완료했으며 DB 범위는 '기존 Supabase DB 유지'로 확인했다. 위 신규 실행 지원 Plan의 승인 기록은 별도로 남긴다.
+
+
+2026-11-30: 유지보수자가 이전 제안을 철회하고 기존 계획 진행 및 ㄱ으로 commit 36ea38e의 Plan을 승인했다. phase를 design으로 전환한다. 위 Design/T1–T5는 새 확인 대상이며 구현 승인을 추정하지 않는다.
