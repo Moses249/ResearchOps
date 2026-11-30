@@ -179,7 +179,7 @@ pub async fn weekly(
                 Country::CA
             };
             let fetched = async {
-                let html = sources::fetch(url, &hosts).await?;
+                let html = assessment::fetch_official(archive, url, &hosts).await?;
                 let observed_at = crate::engine::now();
                 let body = sources::body_text(&html);
                 let corroboration = assessment::corroboration(
@@ -273,7 +273,7 @@ pub async fn weekly(
             let url = c["posting_url"]
                 .as_str()
                 .context("priority official URL missing")?;
-            let official = sources::fetch(url, &hosts).await;
+            let official = assessment::fetch_official(archive, url, &hosts).await;
             let country = if c["country"] == "KR" {
                 Country::KR
             } else {

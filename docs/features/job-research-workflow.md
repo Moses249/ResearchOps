@@ -238,6 +238,19 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 
 후속 fresh read-only 검토자 `/root/job_release_readonly_check`는 현재 코드에서 새 P1 결함을 찾지 못했다. 역할/계약·평가/CAS/fence·프로필·우선 검증·시장 원문 proof·보고서 해시·Gmail/API/UI를 검토했고 `provider/main/web/i18n` 회귀 경계도 적용했다. 발견한 보고서 전환 P2 경쟁 상태를 실제 함수의 Node VM으로 독립 재현했고 수정 후 늦은 응답이 현재 보고서의 버튼을 바꾸지 않음을 재검증했다. `delivery_status` 유지와 동일 artifact의 발송 응답 처리도 확인했다. release PASS는 native 큐/순위 통합, 운영 자료 보고서 및 전체 접근성 검증이 남아 보류했다. 주간 진단 수량은 실제 저장된 평가/우선 검증 이벤트에서 집계한다.
 
+### 2026-11-30 후속 native 통합 검증
+
+이 기록은 위의 로컬 PostgreSQL 부재 및 native 함수 미실행 제한을 대체한다. 운영 메타데이터에서 schema 이름을 정규화한 격리 fixture를 만들고 PostgreSQL 17.12에서 실행했다. 운영 행·계약 본문·pin은 포함하지 않으며 제외 회사 이름은 합성 값으로 치환했다. 운영 프로젝트에는 쓰지 않았다.
+
+- 실제 claim/commit 함수: 감사 6시간 대기·활성 임대·만료 재선점·동시 claim 분리·stale token 거절·불일치 rollback·동일 페이지 재전송 readback·다음 페이지·부분 관측 보존을 확인했다.
+- 실제 finish 함수에서 검증 완료 payload의 불일치를 발견해 `verification_status=verified`와 별도 `application_status=active/closed`를 사용하도록 수정했다. 실제 지원 관측 시각·본문 hash를 보존한다.
+- 실제 seed/finalize/manifest 함수: 전체 30개 합성 후보 평가, 필수 원격 검색/우선 검증 누락 차단, 네 목록 10/10/3/3, 캐나다 목록 간 중복 방지, 추적 URL 중복 제거, 보고서 내용/순서 변조 거절, 새 원본에 의한 무효화, 준비 날짜 변경 거절을 확인했다.
+- 검색 호스트와 공식 근거 호스트를 분리했다. `official_job_hosts`와 검색 허용 목록의 교집합으로 공식 본문·redirect를 제한하고 LinkedIn 조회는 별도 경로로 유지한다. Req 식별 query는 유지하고 알려진 추적 parameter만 제거한다.
+- 전체 회귀 79 passed / 0 failed / 1 ignored, fmt 및 strict clippy 통과. ignored 항목은 별도 실행한 비공개 pinned-template layout 검사다. native PostgreSQL 테스트 4개는 모두 실제 실행했다.
+- 실제 로컬 UI에서 한국어/영어 연결 창 Enter/Tab/Escape 및 초점 복귀, 저장된 합성 보고서 열기, 보완 요청→연결 누락 안내를 확인했다. 합성 보고서는 계속 미완료이며 운영 자료로 승격하지 않았다.
+
+새 독립 QA와 후속 PR CI 판정은 별도로 기록한다. 실제 외부 계정 연결·운영 보고서 생성·메일 발송은 아직 수행하지 않았다.
+
 ## Checkpoint record
 
 2026-11-29: 유지보수자 @Moses249가 계획 확인 질문에 '응 진행하자'로 답해 commit `11d3cd6`의 한·영 Plan을 승인했다. phase를 design으로 전환. 위 설계와 T1–T10 작업 목록은 검토 대기이며 구현 승인으로 간주하지 않는다.

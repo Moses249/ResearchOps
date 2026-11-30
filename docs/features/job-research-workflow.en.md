@@ -238,6 +238,19 @@ Independent reviewers `/root/job_workflow_qa` and fresh `/root/job_workflow_fina
 
 Subsequent fresh read-only reviewer `/root/job_release_readonly_check` found no new P1 defects in the current code. Review covered role/contracts, assessment/CAS/fencing, private criteria, priority checks, market snapshot proof, body hashes, Gmail/API/UI, with regression applied through `provider/main/web/i18n`. The reviewer independently reproduced a report-switch P2 race using the actual function in a Node VM and verified that the fix ignores late responses for another report. Delivery-status preservation and same-artifact send-response handling were checked too. Release PASS remains withheld pending native queue/ranking integration, real-data reports and full accessibility verification. Weekly diagnostic counts now derive from actual stored assessment/priority events.
 
+### 2026-11-30 native integration follow-up
+
+This record supersedes the earlier lack of local PostgreSQL/native-function execution evidence. Schema-normalized metadata fixtures ran on isolated PostgreSQL 17.12. They contain no production rows, contract bodies or pins; the employer-exclusion name is synthetic. No production writes occurred.
+
+- Native claim/commit: six-hour audit delay, active/expired leases, concurrent claims, stale tokens, atomic rejection, identical replay/readback, pagination and partial-observation preservation passed.
+- Native finish exposed a payload mismatch: verification now uses `verification_status=verified` separately from `application_status=active/closed`, preserving actual application observation time and body hash.
+- Native seed/finalize/manifest: all 30 synthetic candidates assessed, missing remote/priority checks blocked, four lists capped at 10/10/3/3, Canadian lists disjoint, tracking aliases deduplicated, changed card/order rejected, fresh source invalidation and preparation-date conflict checked.
+- Official job evidence uses the intersection of `official_job_hosts` and discovery permissions, including redirects. LinkedIn retains its separate lookup path. Canonical identity strips known attribution parameters while preserving requisition query identifiers.
+- Full regression: 79 passed, zero failed, one ignored; fmt and strict clippy passed. The ignored private pinned-template layout test was executed separately. All four PostgreSQL tests actually ran.
+- Local bilingual keyboard checks covered connection-dialog Enter/Tab/Escape and focus return, opening a stored synthetic report, and improvement requests leading to missing-connection guidance. Synthetic reports remain incomplete and are not operational evidence.
+
+Fresh independent QA and follow-up PR CI verdicts are recorded separately. External account setup, operational report generation and real email delivery remain unexecuted.
+
 ## Checkpoint record
 
 2026-11-29: maintainer @Moses249 approved the bilingual Plan at commit `11d3cd6` by replying '응 진행하자' to its checkpoint question. Advanced phase to design. The design and T1–T10 task proposal await review; implementation approval is not inferred.

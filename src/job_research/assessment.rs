@@ -57,7 +57,7 @@ pub async fn corroboration(
         })
         .take(2)
     {
-        if let Ok(raw) = super::sources::fetch(&source.entry_point, &source.allowed_hosts).await {
+        if let Ok(raw) = fetch_official(archive, &source.entry_point, &source.allowed_hosts).await {
             if let Ok(page) =
                 super::sources::decode_page(&source.entry_kind, &source.entry_point, &raw)
             {
@@ -176,6 +176,20 @@ pub async fn persist(
     let actual = archive.batch_readback(&batch).await?;
     journal.resolve_readback(proof, &actual)?;
     Ok(true)
+}
+
+/// Discovery permissions alone cannot establish an employer's official evidence.
+pub async fn fetch_official(
+    archive: &super::postgres::Archive,
+    url: &str,
+    allowed: &[String],
+) -> Result<String> {
+    let hosts: Vec<String> = allowed
+        .iter()
+        .filter(|h| archive.profile.is_official_job_host(h))
+        .cloned()
+        .collect();
+    super::sources::fetch(url, &hosts).await
 }
 
 /// Reviewer receives original evidence, not only the researcher's conclusion.

@@ -3,6 +3,52 @@ use researchops::job_research::{
     profile::{quoted_schema, Pin},
     types::*,
 };
+#[test]
+fn canonical_urls_remove_attribution_without_merging_requisitions() {
+    let clean = "https://careers.example.org/jobs?jobId=42&team=infra";
+    assert_eq!(
+        canonical_job_identity(
+            "https://CAREERS.example.org/jobs?utm_source=mail&team=infra&jobId=42#apply"
+        )
+        .unwrap(),
+        clean
+    );
+    assert_ne!(
+        canonical_job_identity(clean).unwrap(),
+        canonical_job_identity("https://careers.example.org/jobs?jobId=43&team=infra").unwrap()
+    );
+    assert!(canonical_job_identity("http://example.org/job").is_err());
+    let lever = "https://jobs.lever.co/fixture/69d81331-57ec-4a83-9b4a-0ecdefbcfed3";
+    assert_eq!(
+        canonical_job_identity(lever).unwrap(),
+        canonical_job_identity(&format!("{lever}/apply?lever-source=mail")).unwrap()
+    );
+    assert_ne!(
+        canonical_job_identity(lever).unwrap(),
+        canonical_job_identity(&lever.replace("fixture/", "another/")).unwrap()
+    );
+    assert_eq!(
+        canonical_job_identity("https://boards.greenhouse.io/fixture/jobs/123").unwrap(),
+        canonical_job_identity("https://job-boards.greenhouse.io/fixture/jobs/123?gh_src=mail")
+            .unwrap()
+    );
+    assert_ne!(
+        canonical_job_identity("https://boards.greenhouse.io/fixture/jobs/123").unwrap(),
+        canonical_job_identity("https://boards.greenhouse.io/fixture/jobs/124").unwrap()
+    );
+}
+#[test]
+fn discovery_hosts_do_not_automatically_become_official_evidence() {
+    let profile: researchops::job_research::profile::JobProfile = serde_json::from_str(
+        include_str!("../docs/integrations/job-profile.example.json"),
+    )
+    .unwrap();
+    assert!(profile.is_official_job_host("careers.example.org"));
+    assert!(profile.is_official_job_host("jobs.lever.co"));
+    assert!(!profile.is_official_job_host("www.linkedin.com"));
+    assert!(!profile.is_official_job_host("careers.example.org.attacker.example"));
+    assert!(!profile.is_official_job_host("subdomain.careers.example.org"));
+}
 fn assessment() -> Assessment {
     Assessment {
         country: Country::KR,
