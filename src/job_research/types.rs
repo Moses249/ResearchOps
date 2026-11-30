@@ -73,6 +73,10 @@ pub struct Assessment {
     pub known_deadline: Option<String>,
     pub deadline_quote: Option<String>,
     pub salary_quote: Option<String>,
+    #[serde(default)]
+    pub keywords: [String; 2],
+    #[serde(default)]
+    pub decisive_requirement: String,
     pub scope_eligible: bool,
     pub entry_eligible: bool,
     pub remote_scope: Option<String>,

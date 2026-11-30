@@ -238,6 +238,9 @@ async fn verify(
         let html = sources::fetch(url, &hosts).await?;
         let body = sources::body_text(&html);
         observed = json!({"url":url,"body":body,"sha256":crate::engine::hash(&html),"checked_at":chrono::Utc::now().to_rfc3339()});
+        let corroboration =
+            assessment::corroboration(archive, key, task["evidence_batch_id"].as_str(), url)
+                .await?;
         let application = sources::observe_application(&html, url, &hosts)
             .await
             .ok()
@@ -246,8 +249,9 @@ async fn verify(
             provider,
             &body,
             url,
-            &archive.profile.personal_context,
+            &assessment::criteria(&archive.profile),
             application.as_ref(),
+            corroboration.as_ref(),
             crate::engine::now(),
         )
         .await?;
@@ -265,7 +269,7 @@ async fn verify(
         );
         Ok(envelope(
             vec![
-                json!({"job_key":key,"direct_url":url,"verification_status":status,"status":status,"evidence":a.quote,"evidence_detail":a.quote,"checked_at":chrono::Utc::now().to_rfc3339(),"assessment":a,"verdict":verdict,"review_events":events,"source_body":body,"source_hash":crate::engine::hash(&html)}),
+                json!({"job_key":key,"direct_url":url,"verification_status":status,"status":status,"evidence":a.quote,"evidence_detail":a.quote,"checked_at":chrono::Utc::now().to_rfc3339(),"assessment":a,"verdict":verdict,"review_events":events,"source_body":body,"source_hash":crate::engine::hash(&html),"corroboration_observation":corroboration}),
             ],
             json!({"method":"official_body_independent_review","url":url}),
         ))
@@ -608,6 +612,7 @@ async fn daily_prepare(
         let html = sources::fetch(url, &hosts).await?;
         let observed_at = crate::engine::now();
         let body = sources::body_text(&html);
+        let corroboration = assessment::corroboration(archive, key, Some(batch), url).await?;
         let application = sources::observe_application(&html, url, &hosts)
             .await
             .ok()
@@ -616,8 +621,9 @@ async fn daily_prepare(
             provider,
             &body,
             url,
-            &archive.profile.personal_context,
+            &assessment::criteria(&archive.profile),
             application.as_ref(),
+            corroboration.as_ref(),
             crate::engine::now(),
         )
         .await?;
@@ -626,11 +632,11 @@ async fn daily_prepare(
             "daily preparation cannot assess CA"
         );
         super::policy::apply_profile_conditions(&mut a, &mut v, &archive.profile);
-        Ok::<_, anyhow::Error>((html, observed_at, application, a, v))
+        Ok::<_, anyhow::Error>((html, observed_at, application, corroboration, a, v))
     }
     .await;
     match result {
-        Ok((html, observed_at, application, a, v)) => {
+        Ok((html, observed_at, application, corroboration, a, v)) => {
             assessment::persist(
                 archive,
                 context.journal,
@@ -647,12 +653,13 @@ async fn daily_prepare(
                     assessment: &a,
                     verdict: &v,
                     refresh: false,
+                    corroboration: corroboration.as_ref(),
                 },
             )
             .await?;
         }
         Err(error) => {
-            if sources::budget_exhausted() {
+            if sources::budget_exhausted() || assessment::is_infrastructure(&error) {
                 return Err(error);
             }
             archive.mark_unverified(id,Country::KR,key,batch,"Official evidence unavailable or independently rejected; not a qualification or closure determination").await?;

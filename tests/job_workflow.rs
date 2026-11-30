@@ -60,6 +60,137 @@ fn recovery_keeps_a_runs_original_profile_scope() {
     j.bind_profile(id, "original").unwrap();
     j.bind_profile(id, "original").unwrap();
     assert!(j.bind_profile(id, "different").is_err());
+    assert!(j.matches_profile(id, "original").unwrap());
+    assert!(!j.matches_profile(id, "different").unwrap());
+}
+#[test]
+fn report_bodies_and_proof_events_are_append_only_and_hash_checked() {
+    use researchops::job_research::journal::ArtifactRecord;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("integrity.db");
+    let journal = Journal::open(&path).unwrap();
+    let run = journal.create("weekly", "2026-11-30").unwrap();
+    let id = journal
+        .save_artifact(ArtifactRecord {
+            run: run["id"].as_str().unwrap(),
+            input_hash: "source",
+            template_hash: "template",
+            html: "<p>market 5.0</p>",
+            plain: "market 5.0",
+            manifest: &json!({}),
+            gates: &json!({"ready":true}),
+        })
+        .unwrap();
+    let db = rusqlite::Connection::open(path).unwrap();
+    assert!(db
+        .execute(
+            "UPDATE job_artifacts SET html='<p>market 9.0</p>',plain='market 9.0' WHERE id=?1",
+            [&id]
+        )
+        .is_err());
+    assert!(db
+        .execute("DELETE FROM job_artifacts WHERE id=?1", [&id])
+        .is_err());
+    // Simulate corruption bypassing the append-only guard; the persisted body hash must still reject it.
+    db.execute_batch("DROP TRIGGER job_artifacts_no_UPDATE")
+        .unwrap();
+    db.execute(
+        "UPDATE job_artifacts SET html='<p>market 9.0</p>',plain='market 9.0' WHERE id=?1",
+        [&id],
+    )
+    .unwrap();
+    assert!(journal.artifact(&id).is_err());
+}
+#[tokio::test]
+async fn model_auth_failure_remains_infrastructure_and_can_recover_after_reconnection() {
+    use researchops::{
+        job_research::assessment,
+        provider::{ConnectionConfig, Provider},
+    };
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let proposal = json!({"country":"KR","company":"Example","title":"Engineer","location":"Seoul","location_quote":"Seoul","supplemental_eligible":true,"known_deadline":null,"deadline_quote":null,"salary_quote":null,"keywords":["Rust","SQL"],"decisive_requirement":"Rust SQL","scope_eligible":true,"entry_eligible":true,"remote_scope":null,"evidence_grade":"V4","eligibility":"unknown","work_track":"local","remote_status":"unconfirmed","remote_evidence":"","scores":[30,20,18,8,8],"score_reasons":["Rust","Rust","SQL","SQL","Rust"],"official_body_observed":true,"application_verified":false,"corroborated_at":null,"evidence_url":"https://careers.example.org/req","quote":"Rust SQL","exclusion_reason":null});
+    let worker = std::thread::spawn(move || {
+        for index in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let (status, reply) = if index == 0 {
+                ("401 Unauthorized", json!({"error":"revoked fixture key"}))
+            } else {
+                let content = if index == 1 {
+                    proposal.clone()
+                } else {
+                    json!({"approved":true,"reasons":[]})
+                };
+                (
+                    "200 OK",
+                    json!({"choices":[{"message":{"content":content.to_string()}}]}),
+                )
+            };
+            let text = reply.to_string();
+            write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",text.len()).unwrap();
+        }
+    });
+    let connection = || {
+        Provider::new(ConnectionConfig {
+            base_url: url.clone(),
+            researcher_model: "fixture".into(),
+            verifier_model: "fixture".into(),
+            api_key: "fixture".into(),
+        })
+        .unwrap()
+    };
+    let body = "Example Engineer Seoul Rust SQL";
+    let error = assessment::reviewed(
+        &connection(),
+        body,
+        "https://careers.example.org/req",
+        "Platform",
+        None,
+        None,
+        researchops::engine::now(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        assessment::is_infrastructure(&error),
+        "authentication failure is not candidate evidence"
+    );
+    let recovered = assessment::reviewed(
+        &connection(),
+        body,
+        "https://careers.example.org/req",
+        "Platform",
+        None,
+        None,
+        researchops::engine::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recovered.0.company, "Example");
+    worker.join().unwrap();
 }
 #[test]
 fn pending_readbacks_survive_restart_and_require_the_actual_payload_hash() {

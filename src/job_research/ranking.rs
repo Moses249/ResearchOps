@@ -36,14 +36,20 @@ pub async fn weekly(
     let finalized = preparation
         .as_ref()
         .is_some_and(|p| !p["finalized_at"].is_null());
-    let searched = preparation
+    let previous_attempts = preparation
         .as_ref()
         .and_then(|p| p["search_attempts"].as_array())
-        .is_some_and(|items| {
-            items
-                .iter()
-                .any(|a| a["scope"] == "KR_REMOTE" && a["report_as_of"] == today)
-        });
+        .cloned()
+        .unwrap_or_default();
+    for attempt in &previous_attempts {
+        if let Some(batch) = attempt["batch_id"].as_str() {
+            let actual = archive.batch_readback(batch).await?;
+            ensure!(
+                attempt["payload_sha256"] == crate::engine::hash(&actual.to_string()),
+                "supplement archive recovery mismatch"
+            );
+        }
+    }
 
     let (id, date) = if let Some(p) = preparation {
         (
@@ -64,6 +70,22 @@ pub async fn weekly(
         archive.seed(&id, &date).await?;
     }
     archive.ensure_preparation_policy(&id).await?;
+    if let Some(improvement) = journal.pending_improvement(run)? {
+        let reset = if improvement["gap"] == "full_assessment_readback"
+            || improvement["gap"] == "priority_and_linkedin_checks"
+        {
+            ensure!(!finalized, "preparation_finalized_start_new_research");
+            archive.retry_limited_assessments(&id).await?
+        } else {
+            0
+        };
+        journal.event(
+            run,
+            session,
+            "improvement_applied",
+            &json!({"request":improvement,"retryable_assessments_reset":reset,"preparation_id":id}),
+        )?;
+    }
     journal.event(
         run,
         session,
@@ -71,41 +93,65 @@ pub async fn weekly(
         &json!({"preparation_id":id,"seed_as_of":date,"report_as_of":today}),
     )?;
     // An actual independent remote query is required; results are archived before reseeding.
-    if !finalized && !searched {
-        let source = archive
-            .profile
-            .sources
-            .iter()
-            .find(|s| {
-                s.country == Country::KR
+    ensure!(
+        finalized
+            || archive
+                .profile
+                .sources
+                .iter()
+                .any(|s| s.country == Country::KR
                     && s.scope.as_deref() == Some("KR_REMOTE")
-                    && s.entry_kind == "brave_query"
-            })
-            .context("independent_remote_source_missing")?;
-        let page = sources::search(key, &source.entry_point, 0).await?;
-        let mut candidates = Vec::new();
-        let mut manifest = Vec::new();
-        for (index, item) in page["items"]
-            .as_array()
-            .context("search items missing")?
+                    && s.entry_kind == "brave_query"),
+        "independent_remote_source_missing"
+    );
+    for source in archive.profile.sources.iter().filter(|s| {
+        !finalized
+            && s.entry_kind == "brave_query"
+            && matches!(
+                s.scope.as_deref(),
+                Some("KR_TOP" | "KR_REMOTE" | "CA_BEST" | "CA_ENTRY")
+            )
+    }) {
+        let prior = previous_attempts
             .iter()
-            .enumerate()
-        {
-            let url = item["url"].as_str().unwrap_or_default();
-            let approved = sources::approved_url(url, &source.allowed_hosts).is_ok();
-            // Archive every in-scope returned URL as unverified discovery; do not prefilter qualifications.
-            let key = crate::engine::hash(url);
-            manifest.push(json!({"item_id":index,"url":url,"title":item["title"],"disposition":if approved {"candidate"}else{"excluded"},"reason":if approved {"discovery only; assessment pending"}else{"outside official source host scope"}}));
-            if approved {
-                candidates.push(json!({"job_key":key,"company":"Unconfirmed","title":item["title"],"direct_url":url,"verification_status":"unconfirmed","discovery_evidence":item}));
+            .rev()
+            .find(|a| a["source_id"] == source.id && a["report_as_of"] == today);
+        if prior.is_some_and(|a| a["query_complete"] == true || a["page_cap_reached"] == true) {
+            continue;
+        }
+        let mut offset = prior.and_then(|a| a["next_offset"].as_u64()).unwrap_or(0) as u16;
+        loop {
+            let page = sources::search(key, &source.entry_point, offset).await?;
+            let mut candidates = Vec::new();
+            let mut manifest = Vec::new();
+            for (index, item) in page["items"]
+                .as_array()
+                .context("search items missing")?
+                .iter()
+                .enumerate()
+            {
+                let url = item["url"].as_str().unwrap_or_default();
+                let approved = sources::approved_url(url, &source.allowed_hosts).is_ok();
+                // Archive every in-scope returned URL as unverified discovery; do not prefilter qualifications.
+                let key = crate::engine::hash(url);
+                manifest.push(json!({"item_id":index,"url":url,"title":item["title"],"disposition":if approved {"candidate"}else{"excluded"},"reason":if approved {"discovery only; assessment pending"}else{"outside official source host scope"}}));
+                if approved {
+                    candidates.push(json!({"job_key":key,"company":"Unconfirmed","title":item["title"],"direct_url":url,"verification_status":"unconfirmed","discovery_evidence":item}));
+                }
+            }
+            let mut payload = envelope(
+                candidates,
+                json!({"scope":source.scope,"query":source.entry_point,"observed_page":page,"manifest":manifest}),
+            );
+            payload["weekly_preparation_id"] = json!(id);
+            let next = page["next_offset"].as_u64();
+            archive.supplement(source.country,&id,&payload,&json!({"source_id":source.id,"scope":source.scope,"offset":offset,"next_offset":next,"query_complete":page["terminal_evidence"].is_string(),"page_cap_reached":next.is_none() && page["terminal_evidence"].is_null(),"method":"Brave query with all returned-item archive","result":format!("{} observed items; query page scope only",manifest.len()),"checked_at":chrono::Utc::now().to_rfc3339(),"report_as_of":today})).await?;
+            if let Some(next) = next {
+                offset = next as u16;
+            } else {
+                break;
             }
         }
-        let mut payload = envelope(
-            candidates,
-            json!({"scope":"KR_REMOTE","query":source.entry_point,"observed_page":page,"manifest":manifest}),
-        );
-        payload["weekly_preparation_id"] = json!(id);
-        archive.supplement(&id,&payload,&json!({"scope":"KR_REMOTE","method":"Brave query with returned-item archive","result":format!("{} observed items; query page scope only",manifest.len()),"checked_at":chrono::Utc::now().to_rfc3339(),"report_as_of":today})).await?;
     }
     if !finalized {
         archive.seed(&id, &date).await?;
@@ -136,6 +182,13 @@ pub async fn weekly(
                 let html = sources::fetch(url, &hosts).await?;
                 let observed_at = crate::engine::now();
                 let body = sources::body_text(&html);
+                let corroboration = assessment::corroboration(
+                    archive,
+                    c["job_key"].as_str().context("candidate key missing")?,
+                    c["source_batch_id"].as_str(),
+                    url,
+                )
+                .await?;
                 let application = sources::observe_application(&html, url, &hosts)
                     .await
                     .ok()
@@ -144,18 +197,19 @@ pub async fn weekly(
                     provider,
                     &body,
                     url,
-                    &archive.profile.personal_context,
+                    &assessment::criteria(&archive.profile),
                     application.as_ref(),
+                    corroboration.as_ref(),
                     crate::engine::now(),
                 )
                 .await?;
                 ensure!(a.country == country, "assessment country mismatch");
                 policy::apply_profile_conditions(&mut a, &mut v, &archive.profile);
-                Ok::<_, anyhow::Error>((html, observed_at, application, a, v))
+                Ok::<_, anyhow::Error>((html, observed_at, application, corroboration, a, v))
             }
             .await;
             let applied = match fetched {
-                Ok((html, observed_at, application, a, v)) => {
+                Ok((html, observed_at, application, corroboration, a, v)) => {
                     assessment::persist(
                         archive,
                         journal,
@@ -174,12 +228,13 @@ pub async fn weekly(
                             assessment: &a,
                             verdict: &v,
                             refresh: false,
+                            corroboration: corroboration.as_ref(),
                         },
                     )
                     .await?
                 }
                 Err(error) => {
-                    if sources::budget_exhausted() {
+                    if sources::budget_exhausted() || assessment::is_infrastructure(&error) {
                         return Err(error);
                     }
                     archive.mark_unverified(&id,country,c["job_key"].as_str().context("candidate key missing")?,c["source_batch_id"].as_str().context("candidate batch missing")?,"Official source could not be verified or independent review rejected; no qualification or closure inferred").await?;
@@ -227,6 +282,13 @@ pub async fn weekly(
             match &official {
                 Ok(html) => {
                     let observed_at = crate::engine::now();
+                    let corroboration = assessment::corroboration(
+                        archive,
+                        c["job_key"].as_str().context("priority key missing")?,
+                        c["source_batch_id"].as_str(),
+                        url,
+                    )
+                    .await?;
                     let application = sources::observe_application(html, url, &hosts)
                         .await
                         .ok()
@@ -235,9 +297,10 @@ pub async fn weekly(
                         provider,
                         &sources::body_text(html),
                         url,
-                        &archive.profile.personal_context,
+                        &assessment::criteria(&archive.profile),
                         application.as_ref(),
-                        observed_at,
+                        corroboration.as_ref(),
+                        crate::engine::now(),
                     )
                     .await;
                     match reviewed {
@@ -262,6 +325,7 @@ pub async fn weekly(
                                     assessment: &a,
                                     verdict: &v,
                                     refresh: true,
+                                    corroboration: corroboration.as_ref(),
                                 },
                             )
                             .await?
@@ -272,7 +336,8 @@ pub async fn weekly(
                             }
                         }
                         Err(error) => {
-                            if sources::budget_exhausted() {
+                            if sources::budget_exhausted() || assessment::is_infrastructure(&error)
+                            {
                                 return Err(error);
                             }
                             archive
@@ -423,11 +488,22 @@ pub async fn weekly(
         let text = |field: &str| c[field].as_str().unwrap_or("미확인").to_string();
         additional.entry(section.into()).or_default().push([
             format!("{} · {}", text("company"), text("title")),
-            text("evidence_detail"),
+            detail["keywords"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "근거 보완 필요".into()),
             format!(
                 "{} · {}",
                 text("eligibility"),
-                report::requirements_text(&text("requirements_detail"))
+                detail["decisive_requirement"]
+                    .as_str()
+                    .unwrap_or("결정 요건 재확인 필요")
             ),
             text("posting_url"),
         ]);

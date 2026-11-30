@@ -439,6 +439,13 @@ async fn improve(
             &json!({"parent_run":id,"artifact_id":input.artifact_id,"gap":input.gap}),
         )
         .map_err(storage)?;
+    if let (Some(remote), Some(date)) =
+        (parent["remote_id"].as_str(), parent["seed_as_of"].as_str())
+    {
+        s.journal
+            .bind_preparation(next["id"].as_str().unwrap_or_default(), remote, date)
+            .map_err(storage)?;
+    }
     Ok(Json(next))
 }
 async fn execute(

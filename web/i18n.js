@@ -85,6 +85,9 @@ window.jobMessages={
     "improve-priority": "공고 상태 재확인",
     "improve-report": "보고서 검증 재실행",
     "profile_scope_changed": "설정 범위가 변경되었습니다. 새 리서치를 시작해 주세요.",
+    "report_profile_changed": "보고서를 만들 때의 프로필과 다릅니다. 원래 프로필을 연결하거나 새 기준으로 다시 조사해 주세요.",
+    "assessment_adapter_unavailable": "분석·검증 모델 연결에 실패했습니다. 연결을 확인한 뒤 재개해 주세요. 공고 평가는 대기로 남아 있습니다.",
+    "preparation_finalized_start_new_research": "이미 확정된 평가입니다. 새 리서치를 시작해 공고를 다시 확인해 주세요.",
     "profile_does_not_authorize_weekly": "현재 프로필은 한국 일일 조사만 허용합니다.",
     "unsupported_report_gap": "이 항목은 재실행만으로 보완할 수 없습니다. 연결 설정과 검증 조건을 확인하세요.",
     "readback_hash_mismatch": "저장 결과가 예상한 원문과 다릅니다. 재실행 전에 저장 상태를 확인해야 합니다."
@@ -174,6 +177,9 @@ window.jobMessages={
     "improve-priority": "Recheck postings",
     "improve-report": "Rerun report checks",
     "profile_scope_changed": "The configured scope changed. Start a new research run.",
+    "report_profile_changed": "This report used a different profile. Reconnect its original profile or research again with the new criteria.",
+    "assessment_adapter_unavailable": "The assessment model connection failed. Check the connection and resume. Job assessments remain pending.",
+    "preparation_finalized_start_new_research": "This assessment was finalized. Start new research to recheck the postings.",
     "profile_does_not_authorize_weekly": "This profile permits Korean daily research only.",
     "unsupported_report_gap": "Rerunning alone cannot resolve this gap. Check connections and validation requirements.",
     "readback_hash_mismatch": "Stored results differ from the expected source. Inspect storage before replaying work."

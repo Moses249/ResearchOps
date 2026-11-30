@@ -14,6 +14,8 @@ fn assessment() -> Assessment {
         known_deadline: None,
         deadline_quote: None,
         salary_quote: None,
+        keywords: ["Rust".into(), "experience".into()],
+        decisive_requirement: "Rust experience".into(),
         scope_eligible: true,
         entry_eligible: true,
         remote_scope: None,
@@ -48,6 +50,20 @@ fn role_and_pin_boundaries() {
         assert!(quoted_schema(s).is_err());
     }
     assert_eq!(quoted_schema("private_jobs").unwrap(), "\"private_jobs\"");
+}
+#[test]
+fn native_adapter_kinds_map_to_the_existing_registry_contract() {
+    use researchops::job_research::profile::SourceDefinition;
+    use serde_json::json;
+    for (adapter, registry) in [
+        ("brave_query", "query"),
+        ("lever_api", "list"),
+        ("greenhouse_api", "list"),
+        ("html", "list"),
+    ] {
+        let source:SourceDefinition=serde_json::from_value(json!({"id":"synthetic","country":"KR","weekday":0,"lane":"discovery","label":"Synthetic","entry_point":"https://careers.example.org/list","entry_kind":adapter,"allowed_hosts":["careers.example.org"]})).unwrap();
+        assert_eq!(source.registry_kind().unwrap(), registry);
+    }
 }
 #[test]
 fn evidence_is_distinct_from_fit_and_residence() {

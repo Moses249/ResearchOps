@@ -540,9 +540,7 @@ pub async fn deliver<A: DeliveryArchive>(
     let recipients = &archive.profile().allowed_recipients;
     let subject = format!("일자리 리서치 · {today}");
     let mime_data = mime(sender, recipients, &subject, html, plain)?;
-    let duplicate_key = crate::engine::hash(
-        &json!({"body":crate::engine::hash(html),"date":today,"recipients":recipients}).to_string(),
-    );
+    let duplicate_key = delivery_key(sender, recipients, &today, html, plain);
     let intent = journal.prepare_delivery(artifact_id, &duplicate_key)?;
     let intent_id = intent["id"].as_str().context("delivery intent missing")?;
     if intent["status"] == "verified" {
@@ -650,4 +648,15 @@ pub async fn deliver<A: DeliveryArchive>(
     journal.delivery_event(intent_id,"verified",&json!({"message_id":message_id,"report_batch_id":batch,"content_sha256":crate::engine::hash(html)}))?;
     journal.complete_delivered_run(artifact_id, intent_id)?;
     journal.delivery(intent_id)
+}
+pub fn delivery_key(
+    sender: &str,
+    recipients: &[String],
+    date: &str,
+    html: &str,
+    plain: &str,
+) -> String {
+    let mut recipients: Vec<_> = recipients.iter().map(|s| s.to_lowercase()).collect();
+    recipients.sort();
+    crate::engine::hash(&json!({"sender":sender.to_lowercase(),"recipients":recipients,"date":date,"html":crate::engine::hash(html),"plain":crate::engine::hash(plain)}).to_string())
 }

@@ -52,6 +52,15 @@ pub struct SourceDefinition {
     #[serde(default)]
     pub scope: Option<String>,
 }
+impl SourceDefinition {
+    pub fn registry_kind(&self) -> Result<&'static str> {
+        match self.entry_kind.as_str() {
+            "brave_query" => Ok("query"),
+            "lever_api" | "greenhouse_api" | "html" | "url" => Ok("list"),
+            _ => anyhow::bail!("unsupported source adapter"),
+        }
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +124,15 @@ impl JobProfile {
             "invalid profile scope"
         );
         for s in &self.sources {
+            s.registry_kind()?;
+            ensure!(
+                s.scope.as_deref().is_none_or(|scope| match scope {
+                    "KR_TOP" | "KR_REMOTE" => s.country == Country::KR,
+                    "CA_BEST" | "CA_ENTRY" => s.country == Country::CA,
+                    _ => false,
+                }),
+                "source scope and country disagree"
+            );
             ensure!(
                 (0..=7).contains(&s.weekday) && matches!(s.lane.as_str(), "discovery" | "audit"),
                 "invalid source schedule"

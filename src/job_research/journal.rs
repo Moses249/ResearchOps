@@ -81,6 +81,11 @@ impl Journal {
         CREATE TABLE IF NOT EXISTS job_artifacts(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,created_at INTEGER NOT NULL,input_hash TEXT NOT NULL,template_hash TEXT NOT NULL,html TEXT NOT NULL,plain TEXT NOT NULL,manifest TEXT NOT NULL,gates TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS job_delivery_intents(id TEXT PRIMARY KEY,artifact_id TEXT NOT NULL,duplicate_key TEXT NOT NULL UNIQUE,status TEXT NOT NULL,created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS job_delivery_events(id INTEGER PRIMARY KEY,intent_id TEXT NOT NULL,created_at INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL);")?;
+        for table in ["job_events", "job_artifacts", "job_delivery_events"] {
+            for action in ["UPDATE", "DELETE"] {
+                db.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS {table}_no_{action} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'append-only job ledger'); END;"))?;
+            }
+        }
         Ok(journal)
     }
     fn connection(&self) -> Result<Connection> {
@@ -144,6 +149,10 @@ impl Journal {
     }
     pub fn matches_profile(&self, run: &str, fingerprint: &str) -> Result<bool> {
         Ok(self.connection()?.query_row("SELECT EXISTS(SELECT 1 FROM job_events WHERE run_id=?1 AND kind='profile_binding' AND json_extract(payload,'$.fingerprint')=?2)",params![run,fingerprint],|r|r.get(0))?)
+    }
+    pub fn pending_improvement(&self, run: &str) -> Result<Option<Value>> {
+        let raw:Option<String>=self.connection()?.query_row("SELECT payload FROM job_events e WHERE run_id=?1 AND kind='improvement_requested' AND NOT EXISTS(SELECT 1 FROM job_events WHERE run_id=?1 AND kind='improvement_applied') ORDER BY id LIMIT 1",[run],|r|r.get(0)).optional()?;
+        raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
     }
     pub fn event(&self, run: &str, session: &str, kind: &str, payload: &Value) -> Result<()> {
         let mut db = self.connection()?;
@@ -279,6 +288,9 @@ impl Journal {
             gates,
         } = record;
         self.detail(run)?;
+        let mut gates = gates.clone();
+        gates["html_sha256"] = json!(crate::engine::hash(html));
+        gates["plain_sha256"] = json!(crate::engine::hash(plain));
         let id = Uuid::new_v4().to_string();
         let db = self.connection()?;
         db.execute(
@@ -295,20 +307,41 @@ impl Journal {
                 gates.to_string()
             ],
         )?;
-        let actual: String =
-            db.query_row("SELECT html FROM job_artifacts WHERE id=?1", [&id], |r| {
-                r.get(0)
-            })?;
-        ensure!(actual == html, "artifact readback mismatch");
+        let actual = self.artifact(&id)?;
+        ensure!(
+            actual["html"] == html
+                && actual["plain"] == plain
+                && actual["manifest"] == *manifest
+                && actual["gates"] == gates,
+            "artifact readback mismatch"
+        );
         Ok(id)
     }
     pub fn artifacts(&self, run: &str) -> Result<Vec<Value>> {
         let db = self.connection()?;
         let mut q=db.prepare("SELECT id,created_at,gates FROM job_artifacts WHERE run_id=?1 ORDER BY created_at DESC,rowid DESC")?;
-        let rows=q.query_map([run],|r|{let gates:String=r.get(2)?;Ok(json!({"id":r.get::<_,String>(0)?,"created_at":r.get::<_,i64>(1)?,"gates":serde_json::from_str::<Value>(&gates).unwrap_or(Value::Null)}))})?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let mut rows=q.query_map([run],|r|{let gates:String=r.get(2)?;Ok(json!({"id":r.get::<_,String>(0)?,"created_at":r.get::<_,i64>(1)?,"gates":serde_json::from_str::<Value>(&gates).unwrap_or(Value::Null)}))})?.collect::<std::result::Result<Vec<_>,_>>()?;
+        for row in &mut rows {
+            row["gates"] = self.artifact(row["id"].as_str().unwrap_or_default())?["gates"].clone();
+        }
         Ok(rows)
     }
     pub fn artifact(&self, id: &str) -> Result<Value> {
-        Ok(self.connection()?.query_row("SELECT run_id,html,plain,input_hash,template_hash,manifest,gates FROM job_artifacts WHERE id=?1",[id],|r|{let manifest:String=r.get(5)?;let gates:String=r.get(6)?;Ok(json!({"id":id,"run_id":r.get::<_,String>(0)?,"html":r.get::<_,String>(1)?,"plain":r.get::<_,String>(2)?,"input_hash":r.get::<_,String>(3)?,"template_hash":r.get::<_,String>(4)?,"manifest":serde_json::from_str::<Value>(&manifest).unwrap_or(Value::Null),"gates":serde_json::from_str::<Value>(&gates).unwrap_or(Value::Null)}))})?)
+        let mut artifact=self.connection()?.query_row("SELECT run_id,html,plain,input_hash,template_hash,manifest,gates FROM job_artifacts WHERE id=?1",[id],|r|{let manifest:String=r.get(5)?;let gates:String=r.get(6)?;Ok(json!({"id":id,"run_id":r.get::<_,String>(0)?,"html":r.get::<_,String>(1)?,"plain":r.get::<_,String>(2)?,"input_hash":r.get::<_,String>(3)?,"template_hash":r.get::<_,String>(4)?,"manifest":serde_json::from_str::<Value>(&manifest).unwrap_or(Value::Null),"gates":serde_json::from_str::<Value>(&gates).unwrap_or(Value::Null)}))})?;
+        if artifact["gates"]["html_sha256"].is_string()
+            && artifact["gates"]["plain_sha256"].is_string()
+        {
+            ensure!(
+                artifact["gates"]["html_sha256"]
+                    == crate::engine::hash(artifact["html"].as_str().unwrap_or_default())
+                    && artifact["gates"]["plain_sha256"]
+                        == crate::engine::hash(artifact["plain"].as_str().unwrap_or_default()),
+                "artifact body integrity mismatch"
+            );
+        } else {
+            artifact["gates"]["ready"] = json!(false);
+            artifact["gates"]["integrity"] = json!("legacy_unverified");
+        }
+        Ok(artifact)
     }
 }

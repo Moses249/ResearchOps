@@ -175,18 +175,31 @@ impl Archive {
         ensure!(n == 1, "priority assessment input changed");
         Ok(())
     }
-    pub async fn supplement(&self, id: &str, payload: &Value, attempt: &Value) -> Result<String> {
-        self.permit(Country::KR, Operation::Finalize)?;
+    pub async fn supplement(
+        &self,
+        country: Country,
+        id: &str,
+        payload: &Value,
+        attempt: &Value,
+    ) -> Result<String> {
+        self.permit(country, Operation::Finalize)?;
         let mut tx = self.pool.begin().await?;
         let batch: String =
-            sqlx::query_scalar(&format!("SELECT {}.append_batch('KR',$1)", self.schema))
+            sqlx::query_scalar(&format!("SELECT {}.append_batch($1,$2)", self.schema))
+                .bind(country.as_str())
                 .bind(payload)
                 .fetch_one(&mut *tx)
                 .await?;
+        let mut attempt = attempt.clone();
+        attempt["batch_id"] = json!(batch);
+        attempt["payload_sha256"] = json!(crate::engine::hash(&payload.to_string()));
         let n=sqlx::query(&format!("UPDATE {}.ranking_runs SET search_attempts=search_attempts||jsonb_build_array($2::jsonb) WHERE run_id=$1 AND finalized_at IS NULL",self.schema)).bind(id).bind(attempt).execute(&mut *tx).await?.rows_affected();
         ensure!(n == 1, "weekly preparation changed");
         tx.commit().await?;
-        self.batch_readback(&batch).await?;
+        ensure!(
+            self.batch_readback(&batch).await? == *payload,
+            "supplement archive readback mismatch"
+        );
         Ok(batch)
     }
     pub async fn record_weekly_search(&self, id: &str, attempt: &Value) -> Result<()> {
@@ -333,7 +346,7 @@ impl Archive {
                 .await?;
 
         let count=sqlx::query(&format!("UPDATE {}.candidate_scores SET assessed_at=now(),scope_eligible=$5,entry_eligible=$6,eligibility=$7,grade=$8,application_status=$9,evidence_date=(now() at time zone 'Asia/Seoul')::date,evidence_urls=$10,evidence_detail=$11,requirements_detail=$12,exclusion_reason=$13,technical=$14,qualification=$15,career=$16,brand_or_region=$17,conditions=$18,kr_work_track=$19,remote_scope=$20,remote_korea_status=$21,remote_evidence=$22,company=$23,title=$24,location=$25,known_deadline=$26::timestamptz,source_batch_id=$27 WHERE run_id=$1 AND country=$2 AND job_key=$3 AND source_batch_id=$4",self.schema))
-            .bind(id).bind(a.country.as_str()).bind(key).bind(batch).bind(a.scope_eligible).bind(a.entry_eligible).bind(eligibility).bind(&grade).bind(status).bind(json!([a.evidence_url])).bind(&a.quote).bind(json!({"schema_version":"job-assessment-v1","requirements":a.score_reasons,"location_quote":a.location_quote,"supplemental_eligible":a.supplemental_eligible,"salary_quote":a.salary_quote,"deadline_quote":a.deadline_quote,"personal_condition_note":if a.country==Country::CA && !self.profile.canada_work_authorization_confirmed {Some("Canada work authorization is not confirmed by the private profile")}else{None}}).to_string()).bind(&a.exclusion_reason)
+            .bind(id).bind(a.country.as_str()).bind(key).bind(batch).bind(a.scope_eligible).bind(a.entry_eligible).bind(eligibility).bind(&grade).bind(status).bind(json!([a.evidence_url])).bind(&a.quote).bind(json!({"schema_version":"job-assessment-v1","requirements":a.score_reasons,"keywords":a.keywords,"decisive_requirement":a.decisive_requirement,"location_quote":a.location_quote,"supplemental_eligible":a.supplemental_eligible,"salary_quote":a.salary_quote,"deadline_quote":a.deadline_quote,"personal_condition_note":if a.country==Country::CA && !self.profile.canada_work_authorization_confirmed {Some("Canada work authorization is not confirmed by the private profile")}else{None}}).to_string()).bind(&a.exclusion_reason)
             .bind(a.scores[0] as i32).bind(a.scores[1] as i32).bind(a.scores[2] as i32).bind(a.scores[3] as i32).bind(a.scores[4] as i32).bind(if a.country==Country::KR {Some(track)}else{None}).bind(&a.remote_scope).bind(if a.country==Country::KR {Some(remote)}else{None}).bind(&a.remote_evidence).bind(&a.company).bind(&a.title).bind(&a.location).bind(&a.known_deadline).bind(&new_batch).execute(&mut *tx).await?.rows_affected();
         ensure!(count == 1, "assessment input changed or already assessed");
         let score:i32=sqlx::query_scalar(&format!("SELECT fit_score FROM {}.candidate_scores WHERE run_id=$1 AND country=$2 AND job_key=$3",self.schema)).bind(id).bind(a.country.as_str()).bind(key).fetch_one(&mut *tx).await?;
@@ -535,7 +548,7 @@ impl Archive {
                 .bind(&source.id)
                 .bind(&source.label)
                 .bind(&source.entry_point)
-                .bind(&source.entry_kind)
+                .bind(source.registry_kind()?)
                 .bind(&source.lane)
                 .fetch_one(&self.pool)
                 .await?;
@@ -627,7 +640,7 @@ impl Archive {
         let queues=sqlx::query(&format!("SELECT country,state,count(*)::bigint AS count FROM {}.verification_queue WHERE country='KR' OR $1 GROUP BY country,state",self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
         let counts:Vec<Value>=queues.into_iter().filter(|r|self.profile.role==Role::Weekly || r.get::<String,_>("country")=="KR").map(|r|json!({"country":r.get::<String,_>("country"),"state":r.get::<String,_>("state"),"count":r.get::<i64,_>("count")})).collect();
         let search:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('country',country,'state',state,'count',count(*),'next_retry',min(retry_after),'lease_until',min(lease_until)) FROM {}.search_queue WHERE country='KR' OR $1 GROUP BY country,state",self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
-        let resume:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('task_id',task_id,'source_id',source_id,'cursor',cursor,'state',state,'next_eligible_at',case when state='leased' then lease_until else retry_after end) FROM {}.search_queue WHERE state<>'done' AND (country='KR' OR $1) ORDER BY retry_after,task_id LIMIT 20",self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
+        let resume:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('task_id',q.task_id,'source_id',q.source_id,'lane',s.lane,'cursor',q.cursor,'state',q.state,'next_eligible_at',CASE WHEN s.lane='audit' AND g.blocked THEN NULL WHEN q.state='leased' THEN q.lease_until ELSE q.retry_after END,'eligibility_reason',CASE WHEN s.lane='audit' AND g.blocked THEN 'blocked_by_discovery_or_six_hour_delay' ELSE 'queue_time_subject_to_claim' END,'retry_not_before',q.retry_after,'discovery_delay_until',CASE WHEN s.lane='audit' AND g.blocked THEN r.opened_at+interval '6 hours' END) FROM {s}.search_queue q JOIN {s}.search_sources s USING(source_id) JOIN {s}.search_runs r ON r.run_id=q.run_id LEFT JOIN LATERAL(SELECT coalesce(bool_or((d.attempts=0 AND now()<r.opened_at+interval '6 hours') OR(d.state='leased' AND d.lease_until>now())),false) AS blocked FROM {s}.search_queue d JOIN {s}.search_sources ds USING(source_id) WHERE d.run_id=q.run_id AND ds.lane='discovery') g ON true WHERE q.state<>'done' AND (q.country='KR' OR $1) ORDER BY q.retry_after,q.task_id LIMIT 20",s=self.schema)).bind(self.profile.role==Role::Weekly).fetch_all(&self.pool).await?;
         Ok(json!({"verification":counts,"search":search,"resume":resume}))
     }
     pub async fn daily_complete(&self) -> Result<bool> {
@@ -856,6 +869,11 @@ impl Archive {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+    pub async fn retry_limited_assessments(&self, id: &str) -> Result<u64> {
+        self.permit(Country::KR, Operation::Prepare)?;
+        let n=sqlx::query(&format!("UPDATE {s}.candidate_scores SET assessed_at=NULL WHERE run_id=$1 AND grade='V4' AND (country='KR' OR $2) AND EXISTS(SELECT 1 FROM {s}.ranking_runs WHERE run_id=$1 AND finalized_at IS NULL)",s=self.schema)).bind(id).bind(self.profile.role==Role::Weekly).execute(&self.pool).await?.rows_affected();
+        Ok(n)
     }
     pub async fn seed(&self, id: &str, date: &str) -> Result<i32> {
         self.permit(Country::KR, Operation::Prepare)?;

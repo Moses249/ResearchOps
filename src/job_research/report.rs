@@ -12,6 +12,26 @@ pub fn escape(raw: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
 }
+fn plain_with_sources(doc: &Html) -> String {
+    let mut plain = doc
+        .root_element()
+        .text()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut sources = std::collections::BTreeSet::new();
+    for a in doc.select(&Selector::parse("a[href]").unwrap()) {
+        if let Some(url) = a.value().attr("href") {
+            sources.insert(format!("{}: {}", a.text().collect::<String>(), url));
+        }
+    }
+    if !sources.is_empty() {
+        plain.push_str("\n\n출처 / Sources\n");
+        plain.push_str(&sources.into_iter().collect::<Vec<_>>().join("\n"));
+    }
+    plain
+}
 pub fn requirements_text(raw: &str) -> String {
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         return raw.into();
@@ -231,13 +251,7 @@ pub fn draft(template: &Value, date: &str, cards: &[TopCard]) -> Result<Artifact
         "HTML clipping risk: 90KB limit exceeded"
     );
     let dom = Html::parse_document(&html);
-    let plain = dom
-        .root_element()
-        .text()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let plain = plain_with_sources(&dom);
     let manifest = parse_manifest(&html, &plain)?;
     Ok(Artifact {
         html,
@@ -260,11 +274,21 @@ fn link(url: &str, label: &str) -> Result<String> {
     Ok(format!("<a href=\"{}\">{}</a>", escape(url), escape(label)))
 }
 fn table(t: &Value, rows: &[Vec<String>]) -> Result<String> {
+    table_markup(
+        t,
+        &rows
+            .iter()
+            .map(|row| row.iter().map(|cell| escape(cell)).collect())
+            .collect::<Vec<_>>(),
+    )
+}
+/// Cells are escaped text or links assembled by this renderer, never raw source/model HTML.
+fn table_markup(t: &Value, rows: &[Vec<String>]) -> Result<String> {
     let mut html = String::new();
     for row in rows {
         html.push_str("<tr>");
         for cell in row {
-            html.push_str(&fragment(t, "normal_td", &[("CONTENT", escape(cell))])?);
+            html.push_str(&fragment(t, "normal_td", &[("CONTENT", cell.clone())])?);
         }
         html.push_str("</tr>");
     }
@@ -355,15 +379,29 @@ pub fn render(
             &[("HEADING", escape(&format!("{id}. {name}")))],
         )?);
         match *id {
-            "1" => content.push_str(&table(
-                template,
-                &market
+            "1" => {
+                content.push_str(&table(
+                    template,
+                    &market
+                        .directions
+                        .iter()
+                        .zip(["한국 전체", "한국 IT", "캐나다 전체", "캐나다 IT"])
+                        .map(|(d, label)| vec![label.into(), d.text.clone()])
+                        .collect::<Vec<_>>(),
+                )?);
+                let links = market
                     .directions
                     .iter()
                     .zip(["한국 전체", "한국 IT", "캐나다 전체", "캐나다 IT"])
-                    .map(|(d, label)| vec![label.into(), d.text.clone()])
-                    .collect::<Vec<_>>(),
-            )?),
+                    .map(|(d, label)| link(&d.url, label))
+                    .collect::<Result<Vec<_>>>()?
+                    .join(" · ");
+                content.push_str(&fragment(
+                    template,
+                    "sources",
+                    &[("LINKS_JOINED_WITH_MIDDLE_DOT", links)],
+                )?);
+            }
             "2" => {
                 for series in &market.series {
                     series.validate()?;
@@ -379,7 +417,14 @@ pub fn render(
                                     "🇨🇦".into()
                                 },
                             ),
-                            ("CHART_TITLE", escape(&series.metric)),
+                            (
+                                "CHART_TITLE",
+                                if series.country == "KR" {
+                                    "신규 구인인원".into()
+                                } else {
+                                    "계절조정 실업률".into()
+                                },
+                            ),
                         ],
                     )?);
                     let maximum = series
@@ -446,7 +491,7 @@ pub fn render(
                 let mut previous = String::new();
                 let mut outlooks = market.outlooks.iter().collect::<Vec<_>>();
                 outlooks.sort_by(|a, b| (&a.city, &a.noc).cmp(&(&b.city, &b.noc)));
-                content.push_str(&table(
+                content.push_str(&table_markup(
                     template,
                     &outlooks
                         .into_iter()
@@ -457,21 +502,28 @@ pub fn render(
                                 previous = o.city.clone();
                                 o.city.clone()
                             };
-                            vec![
-                                label,
-                                o.noc.clone(),
-                                o.period.clone(),
-                                format!("{} · {}", o.source.text, o.source.url),
-                            ]
+                            Ok(vec![
+                                escape(&label),
+                                escape(&o.noc),
+                                escape(&o.period),
+                                format!(
+                                    "{} · {}",
+                                    escape(&o.source.text),
+                                    link(&o.source.url, "출처")?
+                                ),
+                            ])
                         })
-                        .collect::<Vec<_>>(),
+                        .collect::<Result<Vec<_>>>()?,
                 )?);
             }
             "7" => {
                 for event in &market.events {
                     content.push_str(&p(
                         template,
-                        &format!("{} · {}", event.source.text, event.source.url),
+                        &format!(
+                            "{} · {} · {}",
+                            event.date, event.source.text, event.source.url
+                        ),
                     )?);
                 }
                 if let Some(reason) = &market.event_limitations {
@@ -564,13 +616,7 @@ pub fn render(
         "HTML clipping risk: 90KB limit exceeded"
     );
     let doc = Html::parse_document(&html);
-    let plain = doc
-        .root_element()
-        .text()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let plain = plain_with_sources(&doc);
     let manifest = parse_manifest(&html, &plain)?;
     Ok(Artifact {
         html,

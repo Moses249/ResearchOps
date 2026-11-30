@@ -211,6 +211,7 @@ mod wire {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();
@@ -307,7 +308,13 @@ mod wire {
         let a = journal.artifact(&artifact).unwrap();
         let html = a["html"].as_str().unwrap();
         let plain = a["plain"].as_str().unwrap();
-        let duplicate=researchops::engine::hash(&json!({"body":researchops::engine::hash(html),"date":date,"recipients":archive.profile.allowed_recipients}).to_string());
+        let duplicate = researchops::job_research::delivery::delivery_key(
+            "sender@example.org",
+            &archive.profile.allowed_recipients,
+            &date,
+            html,
+            plain,
+        );
         let intent = journal.prepare_delivery(&artifact, &duplicate).unwrap();
         let intent_id = intent["id"].as_str().unwrap();
         journal.claim_delivery(intent_id).unwrap();
@@ -362,5 +369,44 @@ mod wire {
         assert_eq!(result["status"], "verified");
         assert_eq!(journal.detail(&run).unwrap()["status"], "COMPLETE");
         thread.join().unwrap();
+    }
+    #[tokio::test]
+    async fn identical_report_from_another_sender_cannot_reuse_a_verified_intent() {
+        let (_dir, journal, mut archive, artifact, _) = fixture(false);
+        let a = journal.artifact(&artifact).unwrap();
+        let date = researchops::execution::kst_date(researchops::engine::now());
+        let key = researchops::job_research::delivery::delivery_key(
+            "sender@example.org",
+            &archive.profile.allowed_recipients,
+            &date,
+            a["html"].as_str().unwrap(),
+            a["plain"].as_str().unwrap(),
+        );
+        let original = journal.prepare_delivery(&artifact, &key).unwrap();
+        journal
+            .delivery_event(
+                original["id"].as_str().unwrap(),
+                "verified",
+                &json!({"message_id":"from-account-a"}),
+            )
+            .unwrap();
+        archive.profile.allowed_sender = "other@example.org".into();
+        let (base, requests, thread) = server(2);
+        let mut gmail = Gmail::from_fixture(&base, "other@example.org").unwrap();
+        let result = deliver(&archive, &journal, &mut gmail, &artifact)
+            .await
+            .unwrap();
+        assert_ne!(result["id"], original["id"]);
+        assert_eq!(result["status"], "sent_unconfirmed");
+        thread.join().unwrap();
+        assert_eq!(
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.starts_with("POST "))
+                .count(),
+            1
+        );
     }
 }

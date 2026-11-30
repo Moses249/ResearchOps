@@ -226,9 +226,13 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 
 ## Verification
 
-2026-11-30 개발 검증: typed profile/계약 preflight, PostgreSQL transaction/readback, 교차 실행, 원문 평가·우선 검증, 보고서 renderer, Gmail outbox, 한·영 실제 화면과 연결 안내를 구현했다. 로컬 fmt/clippy 및 기존 기능을 포함한 회귀 검사를 실행했다. 로컬 PostgreSQL 환경은 없으므로 해당 transaction fixture의 실행 증거는 별도 CI를 사용한다. desktop 1280px와 mobile 390px에서 첫 화면·연결 창·언어 전환을 직접 확인했고 모바일 가로 넘침이 없음을 관측했다. 실제 고정 보고서의 전체 desktop/mobile 렌더 검증은 아직 남아 있다.
+2026-11-30 개발 검증: typed profile/계약 preflight, PostgreSQL transaction/readback, 교차 실행, 원문 평가·우선 검증, 보고서 renderer, Gmail outbox, 한·영 실제 화면과 연결 안내를 구현했다. 로컬 fmt/clippy 및 기존 기능을 포함한 회귀 검사를 실행했다. 로컬 PostgreSQL 환경은 없으므로 해당 transaction fixture의 실행 증거는 별도 CI를 사용한다. desktop 1280px와 mobile 390px에서 첫 화면·연결 창·언어 전환을 직접 확인했고 모바일 가로 넘침이 없음을 관측했다. 전체 고정 보고서의 별도 렌더 검증 결과는 아래에 기록한다.
 
-독립 read-only 재검토에서 평가 쓰기 직전 종료의 readback 복구, 국가별 준비 평가, 프로필 변경 시 과거 평가 재사용, 자정 이후 불명 발송 확인 문제를 발견해 보강 중이다. V2/V3의 별도 보강 관측 연결, 국가별 보충 탐색의 충분한 범위, 최종 독립 QA가 남아 있어 phase는 implement로 유지한다. 공식 자료의 날짜/수치를 현재 ISO 원문 인용으로 검사하므로 연결 안내에 자료 형식 조건을 명시했다. 위 구현·격리 테스트는 운영 수집/평가/발송 완료의 증거가 아니다. 운영 DB 쓰기·큐 claim·메일 발송·스케줄 변경은 수행하지 않았다.
+후속 보강에서는 V2의 실제 동일 URL 공식 목록·V3의 보관 원문과 새 확인을 연결하고, 설정된 한국 현지/원격·캐나다 두 트랙의 보충 검색 페이지를 저장·재개하도록 했다. 평가 쓰기 직전 종료는 동일 archive lock의 영구 fence로 복구하고, 프로필 변경은 같은 준비 ID에서 평가·우선 검증을 무효화한다. 모델 인증/DB 장애는 공고 제외로 확정하지 않고 평가 대기를 유지한다. '근거 보완'은 한 번만 적용되는 명시적 V4 재평가를 요청할 수 있다. 발송은 계정·수신자·날짜·HTML/plain 해시로 중복을 구분하며 자정 이후 전송함 재확인을 지원한다. 보고서·증거 이벤트는 append-only이고 본문 해시를 재검사한다.
+
+실제 고정 템플릿에 합성 카드 26개·시장/전망·추가 공고를 넣은 명시적 layout test를 별도로 실행했다. 약 37KB로 90KB 미만이고 desktop 및 mobile 390px에서 관측했다. 전망 표의 긴 URL로 발생한 모바일 가로 넘침을 짧은 출처 링크로 수정했으며 iframe의 clientWidth/scrollWidth가 각각 274/274임을 확인했다. 이는 서식 확인이며 합성 수치는 운영 근거가 아니다.
+
+독립 검토자 `/root/job_workflow_qa`와 새 검토자 `/root/job_workflow_final_audit`가 코드·호출 경로·음성 사례를 검토했다. 새 검토는 사용량 한도로 최종 판정 전에 중단됐다. 지적된 결함에는 수정/회귀 테스트를 추가했으나 최종 독립 PASS는 미확인이다. native claim/commit 함수의 6시간·임대 gate와 전체 ranking finalizer는 운영 메타데이터/코드 검토이며 격리 DB에서 원본 함수를 실행한 증거는 아니다. PostgreSQL CI는 클라이언트 append/finish rollback·실패 관측·최대 두 번 transient 재시도·평가 source batch 변경/CAS·policy 무효화·attempt fence를 실제 실행했다. 공식 자료의 날짜/수치는 현재 ISO 원문 인용을 요구한다. 최종 QA가 남아 있어 phase는 implement로 유지한다. 운영 DB 쓰기·큐 claim·메일 발송·스케줄 변경은 수행하지 않았다.
 
 ## Checkpoint record
 
