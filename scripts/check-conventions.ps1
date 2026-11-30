@@ -1,5 +1,5 @@
 param(
-    [string]$BaseRef = 'origin/main',
+    [string]$BaseRef = 'origin/dev',
     [string]$HeadRef = 'HEAD',
     [string]$BranchName = '',
     [string]$PrTitle = '',
@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $types = 'feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
 $titlePattern = "^($types)(\([A-Za-z0-9._/-]+\))?!?: .+"
-$branchPattern = "^(main|develop|(codex/)?($types)/[a-z0-9]+([/-][a-z0-9]+)*)$"
+$branchPattern = "^(main|dev|develop|(codex/)?($types)/[a-z0-9]+([/-][a-z0-9]+)*)$"
 if ($SelfTest) {
     foreach ($sample in @('feat: add API connections', 'fix(engine): reject stale writes', 'chore!: change configuration')) {
         if ($sample -cnotmatch $titlePattern) { throw "Valid title rejected: $sample" }
@@ -16,7 +16,7 @@ if ($SelfTest) {
     foreach ($sample in @('add feature', 'Feat: wrong case', 'fix:')) {
         if ($sample -cmatch $titlePattern) { throw "Invalid title accepted: $sample" }
     }
-    foreach ($sample in @('codex/feat/api-agent-workflow', 'fix/stale-lease', 'main')) {
+    foreach ($sample in @('codex/feat/api-agent-workflow', 'fix/stale-lease', 'main', 'dev', 'develop')) {
         if ($sample -cnotmatch $branchPattern) { throw "Valid branch rejected: $sample" }
     }
     foreach ($sample in @('codex/rust-mvp', 'Feature/test', 'feat/mixed_CASE')) {

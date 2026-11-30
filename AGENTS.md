@@ -5,7 +5,7 @@ Read [the project SDLC router](docs/sdlc/router.md) before changing project or f
 ## Established project decisions
 
 - Implementation language: Rust. Current runtime: local Axum dashboard/API, CLI, SQLite, optional OpenAI-compatible model adapter.
-- Base branch: `main`; changes go through PRs. Preserve existing work and published history.
+- Development integration/base branch: `dev`; feature PRs target `dev`. `main` remains the release/default branch. Changes go through PRs. Preserve existing work and published history.
 - Branches: `[codex/]<type>/<kebab-case-description>`; PR titles and new commit subjects use Conventional Commit-style naming. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - Required GitHub approving reviews: zero. The naming check is required; deletion and force pushes to the default branch are blocked. Never self-approve a PR or change these policies without a user request.
 - Canonical project and feature documents live in this repository under `docs/project/` and `docs/features/`. Tracking/checklists live in GitHub Issues and PRs. Do not duplicate live progress in project documents.

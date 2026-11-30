@@ -10,7 +10,9 @@ chore: configure repository ruleset
 
 Allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. An optional scope and `!` breaking-change marker are supported. Use a nonempty description.
 
-Branches use `[codex/]<type>/<kebab-case-description>`, for example `codex/feat/api-agent-workflow` or `fix/stale-lease`. `main` and `develop` are integration branch exceptions.
+Branches use `[codex/]<type>/<kebab-case-description>`, for example `codex/feat/api-agent-workflow` or `fix/stale-lease`. `main`, `dev`, and `develop` are integration branch exceptions.
+
+Create new feature branches from `dev` and target their PRs at `dev`. `main` is the release/default branch. Development integration may include unfinished features whose remaining checks stay open; merging into `dev` does not establish production readiness. Use merge commits for dependent feature branches entering `dev` to preserve their ancestry; squash remains preferred for release PRs to `main`.
 
 Enable local hooks after cloning:
 
