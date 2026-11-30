@@ -4,9 +4,11 @@ ResearchOps helps researchers organize research questions, gather supporting evi
 
 This Rust MVP implements that workflow with durable tasks: define questions, supply document snapshots, process resumable work, inspect matching passages, and export a Markdown evidence report.
 
-**MVP v0.1:** local keyword mode needs no API key, Docker, or external database. Optional API mode connects Researcher and Verifier agents through an OpenAI-compatible Chat Completions endpoint. The dashboard and API bind to `127.0.0.1` only.
+**MVP v0.1:** local keyword mode needs no API key, Docker, or external database. Optional API mode connects Researcher and Verifier agents through an OpenAI-compatible Chat Completions endpoint. Native serving defaults to loopback; Docker publishes its app port on host `127.0.0.1` only.
 
 ## Quick start
+
+Docker: `docker compose -p researchops up --build -d --wait`, then open <http://127.0.0.1:8790>. Existing Supabase is retained; local history uses a named volume. See [한국어](docs/integrations/docker.md) / [English](docs/integrations/docker.en.md) for connections, persistence and shutdown.
 
 With a stable Rust toolchain and a working native C toolchain:
 

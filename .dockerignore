@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/**
+!web/
+!web/**
+!migrations/
+!migrations/**
+!examples/
+!examples/research.json

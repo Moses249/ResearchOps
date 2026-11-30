@@ -63,6 +63,9 @@ enum Commands {
     Serve {
         #[arg(long, default_value_t = 8787)]
         port: u16,
+        /// Listen on container interfaces; publish only on host localhost.
+        #[arg(long)]
+        container: bool,
     },
     /// Create a run from a JSON research specification.
     Create {
@@ -168,7 +171,10 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if let Commands::Serve { port } = cli.command {
+    if let Commands::Serve { port, container } = cli.command {
+        if container {
+            return web::serve_container(cli.db, port).await;
+        }
         return web::serve(
             cli.db,
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),

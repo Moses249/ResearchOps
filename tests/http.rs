@@ -7,6 +7,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[tokio::test]
+async fn native_server_rejects_non_loopback_before_creating_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("must-not-exist.db");
+    let result = researchops::web::serve(db.clone(), "0.0.0.0:0".parse().unwrap()).await;
+    assert!(result.unwrap_err().to_string().contains("loopback"));
+    assert!(!db.exists());
+}
+
 struct Server {
     child: Child,
     port: u16,

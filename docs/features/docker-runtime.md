@@ -1,4 +1,4 @@
-> **phase:** design · owner @Moses249 · release unassigned
+> **phase:** implement · owner @Moses249 · release unassigned
 
 # Docker 실행 환경
 
@@ -121,3 +121,5 @@ Docker 설치 및 hello-world 실행만 확인했다. ResearchOps 이미지/Comp
 
 
 2026-11-30: 유지보수자가 이전 제안을 철회하고 기존 계획 진행 및 ㄱ으로 commit 36ea38e의 Plan을 승인했다. phase를 design으로 전환한다. 위 Design/T1–T5는 새 확인 대상이며 구현 승인을 추정하지 않는다.
+
+2026-11-30: Design and T1–T5 at 2b85f86 approved by @Moses249 in chat (응 그렇게 해줘). Implementation starts; Supabase/archive and credential-memory boundaries remain unchanged.

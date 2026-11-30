@@ -1,4 +1,4 @@
-> **phase:** design · owner @Moses249 · release unassigned
+> **phase:** implement · owner @Moses249 · release unassigned
 
 # Docker runtime
 
@@ -121,3 +121,5 @@ Only Docker installation and hello-world execution have been verified. The Resea
 
 
 2026-11-30: maintainer withdrew the migration proposal and confirmed continuing the original Plan (ㄱ), approving Plan commit 36ea38e. Advanced to design. The Design/T1–T5 above await separate confirmation; implementation approval is not inferred.
+
+2026-11-30: Design and T1–T5 at 2b85f86 approved by @Moses249 in chat (응 그렇게 해줘). Implementation starts; Supabase/archive and credential-memory boundaries remain unchanged.

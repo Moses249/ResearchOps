@@ -74,6 +74,15 @@ async fn db_call<T: Send + 'static>(
 
 pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
     anyhow::ensure!(addr.ip().is_loopback(), "MVP server must bind to loopback");
+    serve_at(db, addr).await
+}
+
+/// Explicit Docker mode; the Compose host port must remain loopback-only.
+pub async fn serve_container(db: PathBuf, port: u16) -> Result<()> {
+    serve_at(db, SocketAddr::from(([0, 0, 0, 0], port))).await
+}
+
+async fn serve_at(db: PathBuf, addr: SocketAddr) -> Result<()> {
     Engine::open(&db)?;
     let provider = Arc::new(RwLock::new(None));
     let job_router = crate::job_research::api::router(&db, provider.clone())?;
@@ -130,7 +139,7 @@ pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
         .merge(job_router);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("ResearchOps → http://{}", listener.local_addr()?);
-    println!("Local-only MVP. Ctrl+C to stop; saved runs remain in SQLite.");
+    println!("Ctrl+C to stop; saved runs remain in SQLite.");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
