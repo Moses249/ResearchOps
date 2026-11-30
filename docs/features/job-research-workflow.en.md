@@ -1,4 +1,4 @@
-> **phase:** test · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Job research workflow
 
@@ -254,7 +254,7 @@ Fresh independent QA and follow-up PR CI verdicts are recorded separately. Exter
 ### Independent final verification — 2026-11-30
 
 - **Tester:** `/root/job_native_final_qa` (fresh read-only).
-- **verdict:** PASS — software fixture scope at `6f3a1e5`; release transition awaits PR #6 CI.
+- **verdict:** PASS — software fixture scope at `6f3a1e5`; PR #6 head `4d492d6` passed Linux/Windows regressions, native PostgreSQL and naming CI. Advanced to release; merging and operational execution remain separate.
 - The ATS-alias P2 was fixed; the reviewer independently reran policy boundaries and native weekly ranking. No remaining P1/P2 findings.
 
 | AC | Result and boundary/negative evidence |

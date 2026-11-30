@@ -1,4 +1,4 @@
-> **phase:** test · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # 일자리 리서치 워크플로
 
@@ -254,7 +254,7 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 ### 독립 최종 검증 — 2026-11-30
 
 - **Tester:** `/root/job_native_final_qa` (fresh read-only).
-- **verdict:** PASS — software fixture scope at `6f3a1e5`; PR #6 CI 확인 전 release 전환 금지.
+- **verdict:** PASS — software fixture scope at `6f3a1e5`; PR #6 head `4d492d6`에서 Linux/Windows 전체 회귀, native PostgreSQL 및 naming CI 모두 통과. release 단계로 전환; 병합과 운영 실행은 별도.
 - 발견한 ATS 별칭 중복 P2를 수정했고, 검토자가 정책 경계 및 native weekly 순위 테스트를 독립 재실행했다. 남은 P1/P2 없음.
 
 | AC | 결과 및 경계/음성 사례 |
