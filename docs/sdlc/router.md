@@ -44,4 +44,6 @@ Record explicit approval with date, maintainer, and the exact artifact/version a
 
 ## Release policy
 
-No milestone or release version has been selected. Do not invent one. Default branch is `main`, preferred merge method is squash, and repository protection remains unchanged. The maintainer decides when to merge or release.
+No milestone or release version has been selected. Do not invent one. Development integration/base branch is `dev`; default/release branch is `main`. Feature PRs target `dev`. Preserve dependent-feature ancestry with merge commits into `dev`; squash remains preferred for release PRs to `main`. The maintainer decides when to merge or release.
+
+2026-11-30: maintainer requested creating `dev`, integrating all work so far, and continuing there. This authorizes development integration of the current implementation and design artifacts; remaining feature verification stays open and is not converted into a release PASS.
