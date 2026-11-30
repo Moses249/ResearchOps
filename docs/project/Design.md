@@ -120,6 +120,8 @@ SHA-256을 새 데이터의 무결성 검사에 사용한다. 외부 계약이 �
 
 ## Cross-feature non-functional requirements
 
+제안된 공통 저장 정책 변경은 [ADR 0001 — Persistent encrypted connection settings](ADR/0001-persistent-connections.md)에 기록한다. 사용자 설정의 Local/Supabase 선택과 암호화된 연결 복원에 대한 기능 #10 Design 확인 대상이다. 아래의 현재 메모리 보관 정책은 해당 기능의 구현·검증 전까지 그대로 적용된다. 기존 journal의 전면 원격 이전은 제안하지 않는다.
+
 | 차원 | 기준 |
 | --- | --- |
 | 무결성 | 원자 저장, 멱등 결과, stale write 차단, 실제 SELECT readback과 최신 입력 연결 |

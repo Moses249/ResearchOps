@@ -1,4 +1,4 @@
-> **phase:** planning · owner @Moses249 · release unassigned
+> **phase:** design · owner @Moses249 · release unassigned
 
 # DB 선택과 연결 설정 영구 보관
 
@@ -42,7 +42,72 @@ Docker 실행 #9 및 기존 SQL archive 계약을 재사용한다. 최초 DB 인
 
 ## Design
 
-Plan 확인 후 작성한다. 특히 양 backend의 계약 초기화, bootstrap 및 암호화 키 관리, 저장/복원/잊기 API, workspace 전환 fencing의 영향을 설계한다.
+### 구조와 저장 경계
+
+[Project Design](../project/Design.md)의 제안 ADR [0001](../project/ADR/0001-persistent-connections.md)을 함께 확인한다. 기본 업무 DB 선택은 Supabase다. `DatabaseBackend`(supabase/local)와 UUID `workspace_id`를 새 저장 설정에 추가하며 기존 JSON에서 backend를 생략하면 Supabase로 해석한다. 이력 파일의 기본 위치나 기존 source/contract를 바꾸지 않는다.
+
+`src/settings/`를 새 서비스로 두고 backend 선택/암호화/envelope 저장/bootstrap/복원을 분리한다. 기존 `job_research` PostgreSQL 질의를 공유하되 연결 생성과 preflight에서 backend별 정책을 명시적으로 나눈다. Local을 선택한다고 Supabase URL에 TLS 검증을 끌 수 없게 한다.
+
+### 일반 설정과 비밀의 보관
+
+선택한 PostgreSQL의 비공개 `researchops_settings` schema에 version marker, workspace metadata, encrypted connection envelopes를 둔다. 프로필/모델/검색/Google 설정 payload 전체를 인증 암호화하고 DB에는 envelope version·key ID·nonce·ciphertext와 비밀 없는 참조 metadata만 남긴다. 비밀은 browser 응답·SQLite 진단·로그·image에 저장하지 않는다. 런타임 복호화 값은 연결 사용 중 메모리에만 존재한다.
+
+RustCrypto `chacha20poly1305`의 XChaCha20-Poly1305와 OS CSPRNG를 사용하고 버전은 lockfile에 고정한다. 매 쓰기 새 24-byte nonce, 32-byte key를 사용한다. AAD에 format version, backend, workspace ID, 설정 종류를 묶어 다른 workspace의 ciphertext 교환을 거절한다. 알고리즘을 직접 구현하지 않는다. 새 crypto 타입은 Debug/공개 Serialize로 비밀을 노출하지 않게 한다.
+
+### 최초 연결과 재시작 복원
+
+Supabase 최초 연결 주소는 한 번 입력해야 한다. 이후에는 같은 key로 암호화한 최소 bootstrap(DB 연결·workspace 참조)을 로컬 journal 옆 원자 파일로 보관한다. 이것이 먼저 DB에 접속해 원격 envelope를 읽는 경로다. API 키/프로필 전체의 별도 평문 로컬 복사본은 만들지 않는다. DB row readback 후에만 bootstrap pointer를 원자 교체하며 실패하면 이전 workspace를 유지한다. 동시 저장/응답 유실에는 revision CAS와 idempotent attempt ID를 사용한다. 저장/readback 전에는 활성 연결을 교체하지 않으며 core/job 활성 작업 guard를 함께 확인한다.
+
+Docker에서는 비root one-shot `key-init` 서비스가 별도 key volume에 키를 한 번 생성하고 앱은 그 volume을 read-only로 mount한다. key volume과 앱 데이터/DB volume을 분리하고 image/환경 변수에는 키를 넣지 않는다. 기존 key를 재시작마다 바꾸지 않으며 복호화 자료가 있는데 key가 없거나 손상됐으면 새 key로 덮어쓰지 않고 복구를 요구한다. 사용자 명령은 `docker compose up` 한 번으로 초기화와 실행을 순서대로 처리한다. Docker socket/privileged/host networking은 계속 금지한다.
+
+Native Windows는 사용자 범위 Windows Credential Manager로 master key를 보호한다. headless Linux는 명시적으로 초기화한 owner-only key file을 지원한다. 키가 없으면 저장 기능을 준비되지 않은 상태로 표시하며 평문 저장으로 대체하지 않는다. 백업은 DB/앱 데이터와 key 보존을 구분한다. 이 암호화는 DB 덤프 노출을 보호하며, 신뢰한 PC/Docker 관리자 전체 권한 탈취까지 방어한다고 주장하지 않는다.
+
+부팅 복원은 유한 timeout으로 실행하고 원격 DB가 불가해도 설정 화면과 로컬 이력을 열 수 있게 한다. 저장됨/복원됨/연결 검증됨은 별도 상태다. 실행 전에 기존 contract/pin/역할 preflight를 다시 수행한다. MCP 세션이나 token을 추출하지 않는다.
+
+### 로컬 DB와 Supabase
+
+로컬 PostgreSQL은 선택 가능한 Compose profile과 초기화 helper로 준비한다. 비밀번호는 자동 생성해 역할별 secret에 분리하고 DB 포트는 기본적으로 호스트에 공개하지 않는다. 앱용 비superuser 역할·로컬 archive schema·local contract/template를 버전된 실제 migration으로 초기화한다. TEST fixture SQL을 운영 초기화로 재사용하지 않는다. local identity/pin/proof group은 Supabase와 다르게 생성하고 로컬의 합성 테스트 결과를 운영 결과로 옮기지 않는다.
+
+Native Local 연결은 loopback으로 제한한다. Docker Local 연결은 명시적으로 구성한 내부 서비스에만 허용한다. Supabase는 기존 project/schema/TLS 검증을 유지한다. 기존 Supabase profile과 계약을 새 local identity로 조용히 바꾸지 않는다. Local service가 준비되지 않았으면 활성 선택을 바꾸지 않고 Compose local profile 초기화 방법을 안내한다. 웹 앱에 Docker daemon 제어 권한을 주지 않는다.
+
+Supabase 설정 schema 초기화는 공개 검토 가능한 migration SQL을 준비하고 앱의 명시적 저장소 초기화 동작에서만 적용한다. 자동 부팅/GET에서 운영 DDL을 실행하지 않는다. 이미 존재하는 schema의 version/owner가 맞지 않으면 차단한다. anon/authenticated/PUBLIC에 권한을 부여하지 않고 RLS를 방어 계층으로 켠다. 원래 조사 schema/data는 변경하지 않는다.
+
+### API·UI·전환
+
+`/api/settings/storage`는 redacted 상태 조회와 저장소 선택/저장을 담당하고, 초기화·복원·잊기는 CSRF/Host/Origin으로 보호한 별도 POST 동작으로 둔다. 기존 연결 handler와 모델 설정 handler는 검증된 설정을 공통 저장 서비스에 전달한다. secret 입력란이 비어 있다고 기존 키를 지우지 않으며 명시적 잊기를 제공한다. 저장소를 초기화하지 않았거나 키가 없으면 저장 실패를 알리고 성공으로 표시하지 않는다.
+
+연결 창에는 Local/Supabase 선택, 현재 workspace, 저장/연결/복원 상태와 오류만 보여준다. 비밀 값은 GET으로 돌려주지 않는다. 현재 사용자는 Supabase를 선택한 채로 연결 한 번 후 복원되는 흐름을 우선 검증한다.
+
+새 fingerprint와 archive proof에 backend/workspace를 포함한다. 활성 세션이나 전달 불명 상태에서는 전환을 거절하며, 과거 미완료 실행·보고서/receipt는 원래 workspace에 묶어 보존한다. 새 선택으로 기존 run ID를 재해석하지 않는다. 기존 workspace 태그가 없는 이력은 legacy Supabase 이력으로 읽을 수 있게 보존하며, 원래 profile fingerprint의 실제 일치 확인 없이는 자동 재개/재발송하지 않는다. append-only 이벤트나 receipt를 덮어쓰지 않는다. 잊기는 해당 설정/비밀과 bootstrap 참조를 지우며 조사·보고서 이력은 지우지 않는다. OAuth refresh/client 비밀도 같은 envelope 정책을 따르고 발송을 자동 실행하지 않는다.
+
+### Impact
+
+| 파일/영역 | 책임 |
+| --- | --- |
+| `src/settings/{mod,types,crypto,keys,bootstrap,postgres,service,api}.rs` | backend/workspace/envelope·키 보관·저장/복원/잊기·redacted API |
+| `src/{lib,main,web,provider}.rs` | 서비스 등록, key-init/local-init CLI, 모델 설정 저장·부팅 복원 |
+| `src/job_research/{api,profile,postgres,journal,delivery}.rs` | backend 연결·preflight·workspace fencing·OAuth 비밀 저장 연동 |
+| `web/{job-research.html,job-research.js,i18n.js}` | DB 선택/저장 상태/잊기/오류의 한·영 UI |
+| `migrations/`, `supabase/migrations/`, `db/local/` | additive journal metadata 및 버전된 설정/local archive 초기화; Supabase 파일은 CLI로 생성 |
+| `Cargo.toml`, `Cargo.lock` | 검증한 crypto/OS key store 의존성 |
+| `Dockerfile`, `compose.yaml`, `.dockerignore`, `scripts/check-docker.ps1` | 분리 key volume/init, optional local DB, 비밀 제외 및 검사 |
+| `tests/{settings,settings_postgres,http,job_workflow,job_postgres,job_delivery}.rs`, `tests/fixtures/settings/` | 저장/복원/전환·암호화·회귀/adapter fixture |
+| `.github/workflows/{docker,job-research}.yml` | 실제 격리 양 backend 검증 |
+| `README.md`, `docs/integrations/{settings,settings.en,docker,docker.en}.md` | 초기화·연결·키/백업/복구·기존 설정 호환 안내 |
+| `docs/project/{Design.md,ADR/0001-persistent-connections.md}`, `docs/features/database-settings{,.en}.md` | 새 공통 저장 정책과 검증 근거 |
+
+### AC 매핑·검증·작업
+
+| 작업 | 설계/검증 책임 | AC |
+| --- | --- | --- |
+| T1 | typed backend/workspace, identity backward compatibility, redacted status | 1, 5, 7 |
+| T2 | AEAD/key providers/bootstrap atomic readback; nonce/AAD·변조/잘못된 key·key loss·DB 장애 | 3, 4, 6 |
+| T3 | private settings schema/store 및 실제 local init/연결; cloud TLS/namespace 거절·data 보존 | 2, 3, 6 |
+| T4 | API/UI 저장·복원·잊기·연결 검증 구분 및 현재 Supabase 재시작 복원 | 1, 3, 4, 7 |
+| T5 | active/uncertain 전환 거절, 원래 run/report/receipt fencing 및 OAuth 회귀 | 5, 6 |
+| T6 | 실제 Docker/PG 재시작·양 backend·canary 및 fresh QA/CI/한영 복구 문서 | 1–7 |
+
+실제 운영 비밀/운영 DB를 테스트에 사용하지 않는다. Supabase 연결 정책은 격리 TLS/metadata adapter fixture로 검사하고 실제 운영 저장소 초기화는 준비한 SQL과 필요 권한을 별도로 검토한 뒤 승인 범위에서만 적용한다. 자동 backend migration, SaaS 다중 사용자, 공개 배포, key rotation UI는 이번 범위 밖이다. 향후 key rotation은 기존 encrypted records의 원자 재암호화 없이는 제공하지 않는다.
 
 ## Verification
 
@@ -51,3 +116,5 @@ Plan 확인 후 작성한다. 특히 양 backend의 계약 초기화, bootstrap 
 ## Checkpoint record
 
 2026-11-30: 유지보수자가 사용자 설정으로 양 DB를 지원하고 자신의 환경은 Supabase로 진행할 것을 요청했다. 이 Plan의 확인은 별도로 기록한다.
+
+2026-11-30: Plan 73434f8 approved by @Moses249 (계획대로 진행). Current user remains on Supabase. Design confirmation follows before implementation.
