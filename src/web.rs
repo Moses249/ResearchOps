@@ -75,9 +75,15 @@ async fn db_call<T: Send + 'static>(
 pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
     anyhow::ensure!(addr.ip().is_loopback(), "MVP server must bind to loopback");
     Engine::open(&db)?;
+    let provider = Arc::new(RwLock::new(None));
+    let job_router = crate::job_research::api::router(&db, provider.clone())?;
     let app = Router::new()
         .route(
             "/",
+            get(|| async { Html(include_str!("../web/job-research.html")) }),
+        )
+        .route(
+            "/evidence",
             get(|| async { Html(include_str!("../web/index.html")) }),
         )
         .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
@@ -118,9 +124,10 @@ pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
         .layer(DefaultBodyLimit::max(6_000_000))
         .with_state(AppState {
             db,
-            provider: Arc::new(RwLock::new(None)),
+            provider,
             jobs: Arc::new(Mutex::new(Jobs::default())),
-        });
+        })
+        .merge(job_router);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("ResearchOps → http://{}", listener.local_addr()?);
     println!("Local-only MVP. Ctrl+C to stop; saved runs remain in SQLite.");

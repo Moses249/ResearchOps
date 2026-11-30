@@ -6,6 +6,7 @@
 - [SDLC workflow](sdlc/router.md): phase routing, GitHub mapping, and approval/verification rules.
 - [Adoption record](sdlc-adoption-proposal.md): baseline and platform decisions.
 - [Architecture reference](architecture.md): existing implementation context.
+- Job research connections: [한국어](integrations/job-research.md) / [English](integrations/job-research.en.md) — private profiles, service setup and recovery.
 - [Roadmap reference](roadmap.md): original phased direction, reconciled against code when planning features.
 - [Contribution conventions](../CONTRIBUTING.md): naming and local hooks.
 

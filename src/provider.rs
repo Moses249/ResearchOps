@@ -65,6 +65,7 @@ impl Provider {
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build()?;
         Ok(Self {
             generation: Uuid::new_v4().to_string(),
@@ -105,6 +106,8 @@ impl Provider {
         input: &Value,
         timeout: Duration,
     ) -> Result<Value> {
+        crate::job_research::sources::request_permit()?;
+        let timeout = timeout.min(crate::job_research::sources::request_timeout()?);
         let model = if verifier {
             &self.config.verifier_model
         } else {
