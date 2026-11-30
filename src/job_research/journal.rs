@@ -109,10 +109,13 @@ impl Journal {
         ids.iter().map(|id| self.detail(id)).collect()
     }
     pub fn detail(&self, id: &str) -> Result<Value> {
-        let db = self.connection()?;
+        let mut connection = self.connection()?;
+        // Run and latest session must describe the same committed snapshot.
+        let db = connection.transaction()?;
         let mut value=db.query_row("SELECT id,role,created_at,seed_as_of,report_as_of,status,remote_id FROM job_runs WHERE id=?1",[id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"role":r.get::<_,String>(1)?,"created_at":r.get::<_,i64>(2)?,"seed_as_of":r.get::<_,String>(3)?,"report_as_of":r.get::<_,String>(4)?,"status":r.get::<_,String>(5)?,"remote_id":r.get::<_,Option<String>>(6)?})))?;
         let session:Option<Value>=db.query_row("SELECT id,stage,status,diagnostic FROM job_sessions WHERE run_id=?1 ORDER BY started_at DESC,rowid DESC LIMIT 1",[id],|r|{let diagnostic:Option<String>=r.get(3)?;Ok(json!({"id":r.get::<_,String>(0)?,"stage":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,"diagnostic":diagnostic.and_then(|s|serde_json::from_str::<Value>(&s).ok())}))}).optional()?;
         value["session"] = json!(session);
+        db.commit()?;
         Ok(value)
     }
     pub fn begin(&self, id: &str) -> Result<String> {
