@@ -5,6 +5,40 @@ use researchops::job_research::{
 };
 use serde_json::json;
 #[test]
+fn run_and_session_status_share_a_snapshot_during_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = Journal::open(&dir.path().join("snapshot.db")).unwrap();
+    for _ in 0..64 {
+        let run = journal.create("kr_daily", "2026-11-30").unwrap();
+        let id = run["id"].as_str().unwrap().to_string();
+        let session = journal.begin(&id).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker_barrier = barrier.clone();
+        let worker_journal = journal.clone();
+        let worker_id = id.clone();
+        let worker = std::thread::spawn(move || {
+            worker_barrier.wait();
+            worker_journal
+                .finish(
+                    &worker_id,
+                    &session,
+                    &json!({"code":"missing_connection"}),
+                    false,
+                )
+                .unwrap();
+        });
+        barrier.wait();
+        let observed = journal.detail(&id).unwrap();
+        match observed["session"]["status"].as_str().unwrap() {
+            "running" => assert_eq!(observed["status"], "IN_PROGRESS"),
+            "completed" => assert_eq!(observed["status"], "PARTIAL"),
+            state => panic!("unexpected session state: {state}"),
+        }
+        worker.join().unwrap();
+        assert_eq!(journal.detail(&id).unwrap()["status"], "PARTIAL");
+    }
+}
+#[test]
 fn restart_preserves_runs_and_fences_duplicate_execution() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("jobs.db");
