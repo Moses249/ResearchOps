@@ -126,6 +126,7 @@ async fn main() -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("--run is required for --execute"))?;
             let base = format!("http://127.0.0.1:{port}");
             let client = reqwest::Client::builder()
+                .no_proxy()
                 .timeout(std::time::Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())

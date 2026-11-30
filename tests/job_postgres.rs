@@ -27,7 +27,9 @@ async fn isolated_postgres_rolls_back_rejected_finish_and_preserves_failure_obse
     CREATE VIEW {s}.latest_candidate_observations AS SELECT DISTINCT ON(b.country,c->>'job_key') b.country,c->>'job_key' AS job_key,b.batch_id FROM {s}.batches b CROSS JOIN LATERAL jsonb_array_elements(coalesce(b.payload->'candidates','[]')) c ORDER BY b.country,c->>'job_key',b.checked_at DESC,b.batch_id DESC;
     CREATE TABLE {s}.candidate_scores(run_id text,country text,job_key text,source_batch_id text,assessed_at timestamptz,scope_eligible boolean,entry_eligible boolean,eligibility text,grade text,application_status text,evidence_date date,evidence_urls jsonb,evidence_detail text,requirements_detail text,exclusion_reason text,technical int,qualification int,career int,brand_or_region int,conditions int,fit_score int GENERATED ALWAYS AS(technical+qualification+career+brand_or_region+conditions) STORED,kr_work_track text,remote_scope text,remote_korea_status text,remote_evidence text,company text,title text,location text,known_deadline timestamptz,PRIMARY KEY(run_id,country,job_key));
     CREATE TABLE {s}.priority_verification_queue(run_id text,country text,job_key text,state text,attempted_at timestamptz,evidence text,linkedin_state text,linkedin_display text,linkedin_url text,linkedin_checked_at timestamptz);
-    CREATE TABLE {s}.ranking_runs(run_id text PRIMARY KEY,model_version text NOT NULL,finalized_at timestamptz);
+    CREATE TABLE {s}.ranking_runs(run_id text PRIMARY KEY,model_version text NOT NULL,finalized_at timestamptz,mode text DEFAULT 'weekly',created_at timestamptz DEFAULT now());
+    CREATE TABLE {s}.search_queue(country text,state text);
+    CREATE TABLE {s}.omission_audit(country text,classification text);
     CREATE TABLE {s}.verification_queue(country text,job_key text,lease_token uuid,lease_until timestamptz,state text,evidence_batch_id text,PRIMARY KEY(country,job_key));
     CREATE FUNCTION {s}.append_batch(country text,payload jsonb) RETURNS text LANGUAGE plpgsql AS $fn$
     DECLARE bid text; BEGIN bid:=md5(random()::text); INSERT INTO {s}.batches(batch_id,country,payload) VALUES(bid,country,payload); RETURN bid; END $fn$;
@@ -119,7 +121,7 @@ async fn assessment_provenance(archive: &Archive, pool: &sqlx::PgPool, s: &str) 
     .unwrap();
     sqlx::raw_sql(&format!("INSERT INTO {s}.candidate_scores(run_id,country,job_key,source_batch_id) VALUES('run','KR','req','initial'); INSERT INTO {s}.priority_verification_queue VALUES('run','KR','req','attempted',now(),'old evidence','visible','old display','https://example.org',now());")).execute(pool).await.unwrap();
     sqlx::raw_sql(&format!(
-        "INSERT INTO {s}.ranking_runs VALUES('run','legacy-model',NULL);"
+        "INSERT INTO {s}.ranking_runs(run_id,model_version,finalized_at) VALUES('run','legacy-model',NULL);"
     ))
     .execute(pool)
     .await
@@ -225,6 +227,21 @@ async fn assessment_provenance(archive: &Archive, pool: &sqlx::PgPool, s: &str) 
     let pending = archive.candidates("run").await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0]["country"], "KR");
+    sqlx::raw_sql(&format!("UPDATE {s}.candidate_scores SET assessed_at=now() WHERE country='KR'; UPDATE {s}.verification_queue SET state='verified'; INSERT INTO {s}.omission_audit VALUES('KR','unknown');")).execute(pool).await.unwrap();
+    assert!(
+        !archive.daily_complete().await.unwrap(),
+        "unknown audit causes cannot establish business completion"
+    );
+    sqlx::raw_sql(&format!(
+        "UPDATE {s}.omission_audit SET classification='not_discovered'"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(
+        archive.daily_complete().await.unwrap(),
+        "cleared KR work does not require CA daily assessments"
+    );
 }
 fn crate_now() -> i64 {
     researchops::engine::now()
