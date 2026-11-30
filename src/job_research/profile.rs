@@ -73,6 +73,9 @@ pub struct JobProfile {
     pub contract: Pin,
     pub template: Pin,
     pub sources: Vec<SourceDefinition>,
+    /// Exact employer career hosts, independently trusted beyond discovery hosts.
+    #[serde(default)]
+    pub official_job_hosts: Vec<String>,
     #[serde(default)]
     pub market_sources: Vec<SourceDefinition>,
     pub target_roles: Vec<String>,
@@ -88,6 +91,19 @@ pub struct JobProfile {
     pub allow_delivery: bool,
 }
 impl JobProfile {
+    pub fn is_official_job_host(&self, host: &str) -> bool {
+        self.official_job_hosts
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(host))
+            || matches!(
+                host,
+                "jobs.lever.co"
+                    | "api.lever.co"
+                    | "boards.greenhouse.io"
+                    | "job-boards.greenhouse.io"
+                    | "boards-api.greenhouse.io"
+            )
+    }
     pub fn fingerprint(&self, config: &DatabaseConfig) -> Result<String> {
         let u = reqwest::Url::parse(&config.url)?;
         Ok(crate::engine::hash(&serde_json::json!({"profile":self,"database":{"host":u.host_str(),"port":u.port_or_known_default(),"database":u.path(),"schema":config.schema}}).to_string()))
@@ -108,6 +124,16 @@ impl JobProfile {
                 && self.excluded_employers.len() <= 200
                 && self.market_sources.len() <= 15,
             "profile size limit exceeded"
+        );
+        ensure!(
+            self.official_job_hosts.len() <= 200
+                && self.official_job_hosts.iter().all(|h| {
+                    !h.is_empty()
+                        && h.len() <= 253
+                        && h.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+                }),
+            "invalid official job hosts"
         );
         ensure!(
             !self.id.is_empty() && self.id.len() <= 100 && !self.version.is_empty(),

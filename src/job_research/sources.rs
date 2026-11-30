@@ -204,10 +204,11 @@ pub fn body_text(html: &str) -> String {
 pub struct ApplicationObservation {
     url: String,
     html: String,
+    observed_at: i64,
 }
 impl ApplicationObservation {
     pub fn evidence(&self) -> Value {
-        json!({"url":self.url,"body":body_text(&self.html),"observed_application_form":true})
+        json!({"url":self.url,"body":body_text(&self.html),"sha256":crate::engine::hash(&self.html),"observed_at":self.observed_at,"observed_application_form":true})
     }
 }
 fn application_form(html: &str) -> bool {
@@ -235,6 +236,7 @@ pub async fn observe_application(
         return Ok(Some(ApplicationObservation {
             url: url.into(),
             html: html.into(),
+            observed_at: crate::engine::now(),
         }));
     }
     let target = {
@@ -256,7 +258,11 @@ pub async fn observe_application(
     if let Some(target) = target {
         let html = fetch(&target, hosts).await?;
         if application_form(&html) {
-            return Ok(Some(ApplicationObservation { url: target, html }));
+            return Ok(Some(ApplicationObservation {
+                url: target,
+                html,
+                observed_at: crate::engine::now(),
+            }));
         }
     }
     Ok(None)

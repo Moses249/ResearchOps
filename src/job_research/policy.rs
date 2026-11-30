@@ -1,6 +1,52 @@
 use super::types::*;
 use anyhow::{ensure, Result};
 
+/// Remove only known attribution parameters; preserve requisition identifiers.
+pub fn canonical_job_identity(raw: &str) -> Result<String> {
+    let mut url = reqwest::Url::parse(raw)?;
+    ensure!(url.scheme() == "https", "job identity requires HTTPS");
+    url.set_fragment(None);
+    let segments: Vec<_> = url.path_segments().into_iter().flatten().collect();
+    if url.host_str() == Some("jobs.lever.co")
+        && matches!(segments.len(), 2 | 3)
+        && (segments.len() == 2 || segments[2] == "apply")
+        && !segments[0].is_empty()
+    {
+        if let Ok(id) = uuid::Uuid::parse_str(segments[1]) {
+            return Ok(format!("lever:{}:{id}", segments[0]));
+        }
+    }
+    if matches!(
+        url.host_str(),
+        Some("boards.greenhouse.io" | "job-boards.greenhouse.io")
+    ) && segments.len() == 3
+        && !segments[0].is_empty()
+        && segments[1] == "jobs"
+        && !segments[2].is_empty()
+        && segments[2].bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(format!("greenhouse:{}:{}", segments[0], segments[2]));
+    }
+    let mut query: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(key, _)| {
+            let key = key.to_ascii_lowercase();
+            !key.starts_with("utm_")
+                && !matches!(
+                    key.as_str(),
+                    "gh_src" | "lever-source" | "lever-origin" | "gclid" | "fbclid"
+                )
+        })
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    query.sort();
+    url.set_query(None);
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
+    Ok(url.to_string())
+}
+
 pub fn authorize(role: Role, country: Country, operation: Operation) -> Result<()> {
     ensure!(
         role == Role::Weekly

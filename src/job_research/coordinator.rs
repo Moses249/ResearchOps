@@ -8,6 +8,25 @@ use uuid::Uuid;
 pub fn envelope(candidates: Vec<Value>, log: Value) -> Value {
     json!({"schema_version":3,"candidates":candidates,"pending_queue":[],"search_log":[log],"statistics":{}})
 }
+/// Verification state and application state are separate fields in the archive contract.
+pub fn verification_candidate(
+    key: &str,
+    a: &Assessment,
+    v: &Verdict,
+    source: &Value,
+    application: Option<&sources::ApplicationObservation>,
+    corroboration: Option<&assessment::Corroboration>,
+    events: &[Value],
+) -> Value {
+    let status = if a.evidence_grade == EvidenceGrade::V5 {
+        "closed"
+    } else if a.application_verified {
+        "active"
+    } else {
+        "unconfirmed"
+    };
+    json!({"job_key":key,"company":a.company,"title":a.title,"region":a.location,"direct_url":source["url"],"verification_status":"verified","application_status":status,"evidence":a.quote,"evidence_detail":a.quote,"checked_at":source["checked_at"],"assessment":a,"verdict":v,"review_events":events,"source_body":source["body"],"source_hash":source["sha256"],"application_observation":application.map(|a|a.evidence()),"corroboration_observation":corroboration})
+}
 struct TaskContext<'a> {
     journal: &'a Journal,
     run: &'a str,
@@ -246,7 +265,7 @@ async fn verify(
             .iter()
             .flat_map(|s| s.allowed_hosts.clone())
             .collect();
-        let html = sources::fetch(url, &hosts).await?;
+        let html = assessment::fetch_official(archive, url, &hosts).await?;
         let body = sources::body_text(&html);
         observed = json!({"url":url,"body":body,"sha256":crate::engine::hash(&html),"checked_at":chrono::Utc::now().to_rfc3339()});
         let corroboration =
@@ -279,9 +298,15 @@ async fn verify(
             "official application status unconfirmed"
         );
         Ok(envelope(
-            vec![
-                json!({"job_key":key,"direct_url":url,"verification_status":status,"status":status,"evidence":a.quote,"evidence_detail":a.quote,"checked_at":chrono::Utc::now().to_rfc3339(),"assessment":a,"verdict":verdict,"review_events":events,"source_body":body,"source_hash":crate::engine::hash(&html),"corroboration_observation":corroboration}),
-            ],
+            vec![verification_candidate(
+                key,
+                &a,
+                &verdict,
+                &observed,
+                application.as_ref(),
+                corroboration.as_ref(),
+                &events,
+            )],
             json!({"method":"official_body_independent_review","url":url}),
         ))
     };
@@ -620,7 +645,7 @@ async fn daily_prepare(
             .iter()
             .flat_map(|s| s.allowed_hosts.clone())
             .collect::<Vec<_>>();
-        let html = sources::fetch(url, &hosts).await?;
+        let html = assessment::fetch_official(archive, url, &hosts).await?;
         let observed_at = crate::engine::now();
         let body = sources::body_text(&html);
         let corroboration = assessment::corroboration(archive, key, Some(batch), url).await?;

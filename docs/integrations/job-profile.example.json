@@ -6,6 +6,7 @@
   "schema": "private_jobs",
   "contract": { "version": "v2.0", "md5": "00000000000000000000000000000000" },
   "template": { "version": "report-template-v2", "md5": "00000000000000000000000000000000" },
+  "official_job_hosts": ["careers.example.org"],
   "sources": [
     {
       "id": "replace-with-existing-source-id",

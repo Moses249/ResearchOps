@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # 일자리 리서치 워크플로
 
@@ -237,6 +237,52 @@ Design 승인 후 이슈의 live checkbox로 전환한다. 다음 순서는 구�
 독립 검토자 `/root/job_workflow_qa`와 새 검토자 `/root/job_workflow_final_audit`가 코드·호출 경로·음성 사례를 검토했다. 새 검토는 사용량 한도로 최종 판정 전에 중단됐다. 지적된 결함에는 수정/회귀 테스트를 추가했으나 최종 독립 PASS는 미확인이다. native claim/commit 함수의 6시간·임대 gate와 전체 ranking finalizer는 운영 메타데이터/코드 검토이며 격리 DB에서 원본 함수를 실행한 증거는 아니다. PostgreSQL CI는 클라이언트 append/finish rollback·실패 관측·최대 두 번 transient 재시도·평가 source batch 변경/CAS·policy 무효화·attempt fence를 실제 실행했다. 공식 자료의 날짜/수치는 현재 ISO 원문 인용을 요구한다. 최종 QA가 남아 있어 phase는 implement로 유지한다. 운영 DB 쓰기·큐 claim·메일 발송·스케줄 변경은 수행하지 않았다.
 
 후속 fresh read-only 검토자 `/root/job_release_readonly_check`는 현재 코드에서 새 P1 결함을 찾지 못했다. 역할/계약·평가/CAS/fence·프로필·우선 검증·시장 원문 proof·보고서 해시·Gmail/API/UI를 검토했고 `provider/main/web/i18n` 회귀 경계도 적용했다. 발견한 보고서 전환 P2 경쟁 상태를 실제 함수의 Node VM으로 독립 재현했고 수정 후 늦은 응답이 현재 보고서의 버튼을 바꾸지 않음을 재검증했다. `delivery_status` 유지와 동일 artifact의 발송 응답 처리도 확인했다. release PASS는 native 큐/순위 통합, 운영 자료 보고서 및 전체 접근성 검증이 남아 보류했다. 주간 진단 수량은 실제 저장된 평가/우선 검증 이벤트에서 집계한다.
+
+### 2026-11-30 후속 native 통합 검증
+
+이 기록은 위의 로컬 PostgreSQL 부재 및 native 함수 미실행 제한을 대체한다. 운영 메타데이터에서 schema 이름을 정규화한 격리 fixture를 만들고 PostgreSQL 17.12에서 실행했다. 운영 행·계약 본문·pin은 포함하지 않으며 제외 회사 이름은 합성 값으로 치환했다. 운영 프로젝트에는 쓰지 않았다.
+
+- 실제 claim/commit 함수: 감사 6시간 대기·활성 임대·만료 재선점·동시 claim 분리·stale token 거절·불일치 rollback·동일 페이지 재전송 readback·다음 페이지·부분 관측 보존을 확인했다.
+- 실제 finish 함수에서 검증 완료 payload의 불일치를 발견해 `verification_status=verified`와 별도 `application_status=active/closed`를 사용하도록 수정했다. 실제 지원 관측 시각·본문 hash를 보존한다.
+- 실제 seed/finalize/manifest 함수: 전체 30개 합성 후보 평가, 필수 원격 검색/우선 검증 누락 차단, 네 목록 10/10/3/3, 캐나다 목록 간 중복 방지, 추적 URL 중복 제거, 보고서 내용/순서 변조 거절, 새 원본에 의한 무효화, 준비 날짜 변경 거절을 확인했다.
+- 검색 호스트와 공식 근거 호스트를 분리했다. `official_job_hosts`와 검색 허용 목록의 교집합으로 공식 본문·redirect를 제한하고 LinkedIn 조회는 별도 경로로 유지한다. Req 식별 query는 유지하고 알려진 추적 parameter만 제거한다.
+- 전체 회귀 79 passed / 0 failed / 1 ignored, fmt 및 strict clippy 통과. ignored 항목은 별도 실행한 비공개 pinned-template layout 검사다. native PostgreSQL 테스트 4개는 모두 실제 실행했다.
+- 실제 로컬 UI에서 한국어/영어 연결 창 Enter/Tab/Escape 및 초점 복귀, 저장된 합성 보고서 열기, 보완 요청→연결 누락 안내를 확인했다. 합성 보고서는 계속 미완료이며 운영 자료로 승격하지 않았다.
+
+새 독립 QA와 후속 PR CI 판정은 별도로 기록한다. 실제 외부 계정 연결·운영 보고서 생성·메일 발송은 아직 수행하지 않았다.
+
+### 독립 최종 검증 — 2026-11-30
+
+- **Tester:** `/root/job_native_final_qa` (fresh read-only).
+- **verdict:** PASS — software fixture scope at `6f3a1e5`; PR #6 head `4d492d6`에서 Linux/Windows 전체 회귀, native PostgreSQL 및 naming CI 모두 통과. release 단계로 전환; 병합과 운영 실행은 별도.
+- 발견한 ATS 별칭 중복 P2를 수정했고, 검토자가 정책 경계 및 native weekly 순위 테스트를 독립 재실행했다. 남은 P1/P2 없음.
+
+| AC | 결과 및 경계/음성 사례 |
+| --- | --- |
+| 1–2 | PASS: pin/역할 거절 회귀 유지; 새 프로필 필드의 기본값과 fingerprint 무효화 확인 |
+| 3–5 | PASS: native 6시간/임대 만료/동시 claim/stale token/원자 rollback/replay/부분 페이지 실제 실행 |
+| 6 | PASS: native verified/application 분리 payload 수락, 관측 시각/hash 및 기존 실패 rollback |
+| 7–8 | PASS: 근거/적격성/점수 경계 회귀 유지; 공식 호스트 제한 호출 경로 확인 |
+| 9 | PASS: 전체 평가/우선 검증 누락 차단, 기존 stale/CAS/fence 회귀 |
+| 10 | PASS: native 10/10/3/3, CA 중복 방지, ATS 별칭 dedup, manifest 변조/새 원본 무효화 |
+| 11 | PASS: 준비 날짜 변경 거절, 독립 SQL로 전날 확정 보고서 거절 |
+| 12–14 | PASS (fixture): 시장/render/MIME/outbox 증거 유지; 운영 생성/전달 미실행 |
+| 15 | PASS (검사한 fixture/연결 누락 UI): 한·영 키보드/초점 복귀/저장 보고서/보완 창 |
+| 16 | PASS: timeout/budget/redaction/SSRF 회귀, 공식 redirect 호스트 교집합 |
+| 17 | PASS (fixture): 전체 79 passed/0 failed/1 explicit ignored, native PG 4개 실제 실행; 독립 음성 사례 추가 |
+
+독립 SQL 추가 사례: 부족한 TOP에서 한계 기록 누락 거절, 확정 실패 후 순위 0개(rollback), 보충 검색/한계 기록 후 짧은 목록 수락, 전날 보고서 거절. QA 전용 schema 삭제와 부재를 확인했다.
+
+#### Dimensions exercised
+
+| 차원 | 적용/근거 |
+| --- | --- |
+| 기능·경계·음성 | 적용: 위 AC별 결과와 기존 회귀 gate |
+| 동시성·데이터 무결성 | 적용: claim/lease/원자 rollback/최신 입력/CAS/fence |
+| 인터페이스·실패 복구 | 적용: 실제 native 함수/생성 score/manifest와 Gmail fixture |
+| 보안·접근성 | 적용: 역할/비밀/호스트/redirect 및 검사한 키보드 흐름 |
+| 회귀 | 적용: daily verify/prepare, weekly assessment/priority/corroboration, save_assessment와 profile fingerprint, report handoff, LinkedIn 별도 fetch 호출 경로 |
+| 운영 부하·실계정 전달 | 미적용: 운영 실행/발송 권한 범위 밖; 성능/실계정 완료를 주장하지 않음 |
 
 ## Checkpoint record
 

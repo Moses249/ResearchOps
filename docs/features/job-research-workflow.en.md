@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Job research workflow
 
@@ -237,6 +237,52 @@ Official market bodies, observed fetch times and reviewed data are archived in R
 Independent reviewers `/root/job_workflow_qa` and fresh `/root/job_workflow_final_audit` inspected code, callers and negative cases. The fresh audit ended at a usage limit before its final verdict. Reported defects received fixes/regressions, but final independent PASS remains unconfirmed. Native claim/commit six-hour/lease gates and the full ranking finalizer were metadata/code-reviewed, not executed as original functions in an isolated database. PostgreSQL CI actually ran client append/finish rollback, failure observations, two transient retries, assessment source-batch/CAS, policy invalidation and attempt fencing. Official numeric/date citations currently require literal ISO source labels. The phase stays implement pending final QA. No production writes, queue claims, email sends or schedule changes were performed.
 
 Subsequent fresh read-only reviewer `/root/job_release_readonly_check` found no new P1 defects in the current code. Review covered role/contracts, assessment/CAS/fencing, private criteria, priority checks, market snapshot proof, body hashes, Gmail/API/UI, with regression applied through `provider/main/web/i18n`. The reviewer independently reproduced a report-switch P2 race using the actual function in a Node VM and verified that the fix ignores late responses for another report. Delivery-status preservation and same-artifact send-response handling were checked too. Release PASS remains withheld pending native queue/ranking integration, real-data reports and full accessibility verification. Weekly diagnostic counts now derive from actual stored assessment/priority events.
+
+### 2026-11-30 native integration follow-up
+
+This record supersedes the earlier lack of local PostgreSQL/native-function execution evidence. Schema-normalized metadata fixtures ran on isolated PostgreSQL 17.12. They contain no production rows, contract bodies or pins; the employer-exclusion name is synthetic. No production writes occurred.
+
+- Native claim/commit: six-hour audit delay, active/expired leases, concurrent claims, stale tokens, atomic rejection, identical replay/readback, pagination and partial-observation preservation passed.
+- Native finish exposed a payload mismatch: verification now uses `verification_status=verified` separately from `application_status=active/closed`, preserving actual application observation time and body hash.
+- Native seed/finalize/manifest: all 30 synthetic candidates assessed, missing remote/priority checks blocked, four lists capped at 10/10/3/3, Canadian lists disjoint, tracking aliases deduplicated, changed card/order rejected, fresh source invalidation and preparation-date conflict checked.
+- Official job evidence uses the intersection of `official_job_hosts` and discovery permissions, including redirects. LinkedIn retains its separate lookup path. Canonical identity strips known attribution parameters while preserving requisition query identifiers.
+- Full regression: 79 passed, zero failed, one ignored; fmt and strict clippy passed. The ignored private pinned-template layout test was executed separately. All four PostgreSQL tests actually ran.
+- Local bilingual keyboard checks covered connection-dialog Enter/Tab/Escape and focus return, opening a stored synthetic report, and improvement requests leading to missing-connection guidance. Synthetic reports remain incomplete and are not operational evidence.
+
+Fresh independent QA and follow-up PR CI verdicts are recorded separately. External account setup, operational report generation and real email delivery remain unexecuted.
+
+### Independent final verification — 2026-11-30
+
+- **Tester:** `/root/job_native_final_qa` (fresh read-only).
+- **verdict:** PASS — software fixture scope at `6f3a1e5`; PR #6 head `4d492d6` passed Linux/Windows regressions, native PostgreSQL and naming CI. Advanced to release; merging and operational execution remain separate.
+- The ATS-alias P2 was fixed; the reviewer independently reran policy boundaries and native weekly ranking. No remaining P1/P2 findings.
+
+| AC | Result and boundary/negative evidence |
+| --- | --- |
+| 1–2 | PASS: pin/role negatives retained; safe profile defaults and fingerprint invalidation |
+| 3–5 | PASS: native six-hour/lease/concurrency/stale-token/atomic rollback/replay/partial-page execution |
+| 6 | PASS: native separate verified/application payload, observation time/hash, retained failure rollback |
+| 7–8 | PASS: evidence/eligibility/score boundaries retained; official-host call paths inspected |
+| 9 | PASS: full assessment/priority prerequisites; retained stale/CAS/fence regressions |
+| 10 | PASS: native 10/10/3/3, CA disjointness, ATS dedup, manifest tampering and new-source invalidation |
+| 11 | PASS: preparation-date conflict; independently rejected prior-day finalized report |
+| 12–14 | PASS (fixtures): market/render/MIME/outbox evidence retained; operational generation/delivery unexecuted |
+| 15 | PASS (exercised fixture/disconnected UI): bilingual keyboard/focus return/stored report/improvement dialog |
+| 16 | PASS: timeout/budget/redaction/SSRF coverage; restricted official redirects |
+| 17 | PASS (fixtures): 79 passed/zero failed/one explicit ignored, all four native PG tests executed; independent negatives added |
+
+Independent SQL additionally rejected short TOP without limitations, verified failed finalization left zero rows, accepted shortage with search evidence/reason, and rejected a prior-day report. The disposable QA schema was removed and its absence verified.
+
+#### Dimensions exercised
+
+| Dimension | Application / evidence |
+| --- | --- |
+| Functional, boundary, negative | Applied: AC table and retained gate regressions |
+| Concurrency and data integrity | Applied: claims/leases/atomic rollback/latest inputs/CAS/fences |
+| Interface and failure recovery | Applied: native functions/generated score/manifest and Gmail fixtures |
+| Security and accessibility | Applied: role/secrets/hosts/redirects and exercised keyboard flow |
+| Regression | Applied: daily verify/prepare, weekly assessment/priority/corroboration, persistence/profile fingerprints, report handoff, separate LinkedIn fetch |
+| Production load and live delivery | Skipped: outside production execution/send authorization; no load or real-account completion claim |
 
 ## Checkpoint record
 

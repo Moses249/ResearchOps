@@ -12,6 +12,7 @@
 - `role: weekly`는 주간 작업과 한국 일일 작업의 최대 범위다. 일일 실행에는 한국 소스만 전달하고 발송 권한을 제거한다. `kr_daily` 프로필로 주간 권한을 얻을 수 없다.
 - `sources[].id`는 기존 DB 소스 레지스트리의 ID와 같아야 한다. `weekday`는 월요일 1~일요일 7, 0은 매일이다. `lane`은 `discovery` 또는 `audit`다. 비어 있는 운영 레지스트리를 자동으로 설치하지 않는다.
 - 수집의 `entry_kind`는 `brave_query`, `lever_api`, `greenhouse_api`, `html`을 사용한다. `entry_point`는 검색어 또는 실제 공식 목록 URL이다. `allowed_hosts`는 원문·지원 경로·LinkedIn을 읽을 정확한 호스트 목록이다. 하위 도메인을 자동 허용하지 않는다. 한국 독립 원격 검색에는 `scope: KR_REMOTE`인 `brave_query`가 필요하다.
+- `official_job_hosts`에는 별도로 확인한 고용주의 공식 채용 호스트만 넣는다. 알려진 Lever/Greenhouse 호스트 외에는 이 목록과 `allowed_hosts` 양쪽에 있어야 공식 근거로 평가한다. 검색 허용만으로 LinkedIn·일반 게시판을 공식 공고로 승격하지 않는다. 공식 호스트로 확인되지 않은 후보는 제한/재검증 상태로 남는다.
 - `market_sources`는 공식 통계·전망·뉴스·일정 URL의 레지스트리다. 원문에서 실제 최근 월별 수치, 발표일, NOC/지역/전망 기간을 읽을 수 있어야 한다. 자바스크립트 전용/로그인/날짜가 확인되지 않는 자료는 완료 근거가 되지 않는다. 최대 15개 URL이다.
 - `canada_work_authorization_confirmed` 기본값은 false다. 확인되지 않은 취업 허가를 충족으로 평가하지 않는다.
 - `allow_operations`와 `allow_delivery` 기본값은 false다. 연결 테스트는 읽기 전용이다. 실제 큐 claim·archive/평가 쓰기는 전자를, 실제 Gmail 발송은 둘 다 필요로 한다. 기존 채팅의 메타데이터 조회 허가는 이 동작들을 허용하지 않는다.
