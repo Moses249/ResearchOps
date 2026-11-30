@@ -100,7 +100,7 @@ try {
     Write-Host 'PASS: Docker health, loopback port, nonroot/security, context canaries, CSRF/Origin/Host, callback, actual report persistence and session reset.'
 } finally {
     if ($started -and $project -match '^researchops-check-[a-f0-9]{32}$') { Compose @('down','--volumes','--remove-orphans') | Out-Host }
-    foreach ($path in $canaryPaths) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path } }
+    foreach ($path in $canaryPaths) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
     $resolvedWork = [IO.Path]::GetFullPath($work)
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     if ($resolvedWork.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and (Split-Path $resolvedWork -Leaf) -eq $project -and (Test-Path -LiteralPath $resolvedWork)) { Remove-Item -LiteralPath $resolvedWork -Recurse -Force }
