@@ -74,6 +74,8 @@ Prepare reviewable versioned Supabase settings SQL, applied only by explicit sto
 
 ### API, UI and switching
 
+Remember inactive workspaces through encrypted minimal connection pointers. Prepare a non-active recovery pointer before a save attempt; update the active bootstrap only after remote readback. After a lost first-save response, selecting that pointer authenticates and restores the actual DB record. Validate a new target's profile/database together through an atomic connection path; restore existing targets through the selection API. Uncertain work still permits reconnection matching the original fingerprint so recovery remains possible. The existing document-research connection form uses the same CSRF boundary.
+
 `/api/settings/storage` exposes redacted status and backend selection/saving; initialization, restore and forget are separate CSRF/Host/Origin-protected POST actions. Existing job/model handlers pass validated configurations through the shared persistence service. Blank secret fields do not erase saved keys; explicit forget does. Missing key/schema or failed persistence is visible, never reported saved.
 
 The bilingual connection dialog displays backend/workspace/save/connection/restore state and actionable errors, without returning secret values. Prioritize this user's Supabase selection and one-time setup followed by restart restoration.

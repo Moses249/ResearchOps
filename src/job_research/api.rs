@@ -414,13 +414,54 @@ async fn storage_initialize(
     }
     let _activity = s.activity.change().map_err(storage)?;
     idle(&s)?;
-    let settings = s.settings.lock().await;
-    let saved = s.connections.read().await.saved(&s.provider).await;
+    if s.journal.has_uncertain().map_err(storage)? {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "resolve_uncertain_work_before_switch",
+        ));
+    }
+    let mut settings = s.settings.lock().await;
+    let mut c = s.connections.write().await;
+    let mut next = c.clone();
+    let profile = next
+        .profile
+        .clone()
+        .ok_or(Error(StatusCode::BAD_REQUEST, "private_profile_missing"))?;
+    let config = next.database.as_mut().ok_or(Error(
+        StatusCode::BAD_REQUEST,
+        "database_connection_missing",
+    ))?;
+    if config.workspace_id.is_none() {
+        config.workspace_id = Some(Uuid::new_v4());
+    }
+    let archive = Archive::connect(config, profile).await.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "database_tls_or_credentials_failed",
+        )
+    })?;
+    archive.preflight().await.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "contract_or_schema_preflight_failed",
+        )
+    })?;
+    next.archive = Some(archive);
+    let saved = next.saved(&s.provider).await;
     settings
         .initialize(&saved)
         .await
         .map_err(|_| Error(StatusCode::BAD_REQUEST, "settings_initialization_failed"))?;
-    Ok(Json(json!({"initialized":true,"saved":false})))
+    settings.save(&saved).await.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "settings_save_failed_previous_connection_preserved",
+        )
+    })?;
+    *c = next;
+    let mut status = settings.status();
+    status["initialized"] = json!(true);
+    Ok(Json(status))
 }
 async fn storage_save(
     State(s): State<JobState>,
@@ -665,6 +706,11 @@ async fn connect(
             let p: JobProfile = serde_json::from_value(value)
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_private_profile"))?;
             p.validate().map_err(storage)?;
+            if let Some(database) = &c.database {
+                s.journal.ensure_reconnect(&p, database).map_err(|_| {
+                    Error(StatusCode::CONFLICT, "resolve_uncertain_work_before_switch")
+                })?;
+            }
             next.profile = Some(p);
             next.archive = None;
             next.gmail = None;
@@ -680,14 +726,25 @@ async fn connect(
                     .map(|old| old.url.clone())
                     .unwrap_or_default();
             }
-            if config.workspace_id.is_none() {
+            let legacy = match &c.profile {
+                Some(profile) => s
+                    .journal
+                    .has_legacy_scope(profile, &config)
+                    .map_err(storage)?,
+                None => false,
+            };
+            if config.workspace_id.is_none() && !legacy {
                 config.workspace_id = c
                     .database
                     .as_ref()
                     .filter(|old| {
+                        let mut candidate = config.clone();
+                        candidate.workspace_id = old.workspace_id;
                         old.backend == config.backend
                             && old.schema == config.schema
-                            && old.url == config.url
+                            && c.profile.as_ref().is_some_and(|p| {
+                                p.fingerprint(old).ok() == p.fingerprint(&candidate).ok()
+                            })
                     })
                     .and_then(|old| old.workspace_id)
                     .or_else(|| Some(Uuid::new_v4()));
@@ -721,7 +778,10 @@ async fn connect(
             }
             let input: Input = serde_json::from_value(value)
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_search_config"))?;
-            if input.key.len() > 4096 || input.key.contains(['\r', '\n']) {
+            if (input.key.is_empty() && c.search_key.is_none())
+                || input.key.len() > 4096
+                || input.key.contains(['\r', '\n'])
+            {
                 return Err(Error(StatusCode::BAD_REQUEST, "invalid_search_key"));
             }
             if !input.key.is_empty() {

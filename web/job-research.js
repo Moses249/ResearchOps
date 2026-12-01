@@ -121,7 +121,7 @@
     $('db-schema').value=local?'research_archive':'';
     $('db-url').value='';
   };
-  $('storage-enable').onclick=async()=>{try{await api('/api/settings/storage/initialize',{});await api('/api/settings/storage',{},'PUT');await refreshConfig();}catch(e){fail(e,'settings-error');}};
+  $('storage-enable').onclick=async()=>{try{await api('/api/settings/storage/initialize',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('storage-restore').onclick=async()=>{try{await api('/api/settings/storage/restore',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('storage-forget').onclick=async()=>{try{await api('/api/settings/storage/forget',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('workspace-select').onclick=async()=>{try{const target=(storageConfig.targets||[]).find(t=>t.workspace_id===$('workspace-picker').value);if(!target)return;await api('/api/settings/storage/select',target);pendingProfile=null;await refreshConfig();$('db-backend').value=storageConfig.selected_backend;}catch(e){fail(e,'settings-error');}};
@@ -131,6 +131,7 @@
     event.preventDefault();$('settings-error').textContent='';
     const backend=$('db-backend').value;
     const body={backend,url:$('db-url').value,schema:$('db-schema').value,root_certificate:$('db-cert').value||null};
+    if(backend===storageConfig.selected_backend&&storageConfig.selected_workspace)body.workspace_id=storageConfig.selected_workspace;
     try {
       if(backend==='local'){
         body.workspace_id=localWorkspaceId||(localWorkspaceId=crypto.randomUUID());

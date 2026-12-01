@@ -137,6 +137,21 @@ impl Journal {
     pub fn has_uncertain(&self) -> Result<bool> {
         Ok(self.connection()?.query_row("SELECT EXISTS(SELECT 1 FROM job_delivery_intents WHERE status IN ('sending','sent_unconfirmed')) OR EXISTS(SELECT 1 FROM job_events p WHERE p.kind='readback_pending' AND NOT EXISTS(SELECT 1 FROM job_events r WHERE r.kind IN ('readback_verified','readback_aborted') AND json_extract(r.payload,'$.proof_id')=p.id))",[],|r|r.get(0))?)
     }
+    pub fn has_legacy_scope(
+        &self,
+        profile: &super::profile::JobProfile,
+        database: &super::profile::DatabaseConfig,
+    ) -> Result<bool> {
+        if database.backend != crate::settings::types::DatabaseBackend::Supabase
+            || database.workspace_id.is_some()
+        {
+            return Ok(false);
+        }
+        let base = profile.fingerprint(database)?;
+        let daily = super::postgres::effective_fingerprint(&base, super::types::Role::KrDaily);
+        let weekly = super::postgres::effective_fingerprint(&base, super::types::Role::Weekly);
+        Ok(self.connection()?.query_row("SELECT EXISTS(SELECT 1 FROM job_events WHERE kind='profile_binding' AND json_extract(payload,'$.fingerprint') IN (?1,?2))",params![daily,weekly],|r|r.get(0))?)
+    }
     pub fn ensure_reconnect(
         &self,
         profile: &super::profile::JobProfile,
