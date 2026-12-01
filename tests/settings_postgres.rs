@@ -214,6 +214,17 @@ async fn improvement_scope_http(config: &DatabaseConfig, profile: &JobProfile) -
         .send()
         .await?
         .error_for_status()?;
+    let initialized: serde_json::Value = client
+        .post(format!("{base}/api/settings/storage/initialize"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(&json!({}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(initialized["initialized"], true);
+    assert_eq!(initialized["saved"], true);
     let journal = Journal::open(&path)?;
     let parent = journal.create(
         "weekly",
