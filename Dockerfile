@@ -13,7 +13,8 @@ COPY migrations ./migrations
 COPY supabase/migrations ./supabase/migrations
 COPY db/local ./db/local
 COPY examples/research.json ./examples/research.json
-RUN cargo build --locked --release
+RUN --mount=type=cache,target=/build/target cargo build --locked --release \
+    && cp /build/target/release/researchops /build/researchops
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -22,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd --uid 10001 --gid researchops --no-create-home researchops \
     && mkdir -p /var/lib/researchops /var/lib/researchops-key /var/lib/researchops-db-root /var/lib/researchops-db-app \
     && chown researchops:researchops /var/lib/researchops /var/lib/researchops-key /var/lib/researchops-db-root /var/lib/researchops-db-app
-COPY --from=builder /build/target/release/researchops /usr/local/bin/researchops
+COPY --from=builder /build/researchops /usr/local/bin/researchops
 USER 10001:10001
 WORKDIR /var/lib/researchops
 EXPOSE 8790

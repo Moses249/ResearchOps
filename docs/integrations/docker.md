@@ -12,7 +12,7 @@ docker compose -p researchops up --build -d --wait
 
 연결 설정에서 기존 비공개 프로필을 선택하고 Supabase direct/session 연결 주소, 검색 키, 모델을 연결한다. 이 채팅의 MCP 인증은 앱의 PostgreSQL 연결 정보가 아니다. 키를 채팅·Git·Dockerfile·Compose에 넣지 않는다. Google OAuth는 전달 시에만 필요하며 callback은 `http://127.0.0.1:8790/api/job-research/oauth/google/callback`이다. 운영 조사와 이메일은 사용자가 요청한 범위에서만 실행한다.
 
-이 Docker 기능은 기존 세션 메모리 연결 정책을 유지한다. **DB 선택 및 암호화된 연결 설정 영구 보관은 별도 후속 기능이며 아직 제공하지 않는다.** 현재는 컨테이너 재시작 후 연결을 다시 입력해야 한다. 프로필 원본은 기존 호스트의 `private/`에서 보관하며 image에 들어가지 않는다.
+초기 연결은 세션에서만 사용한다. **설정 저장소 준비·암호화 저장**을 명시적으로 켜면 선택한 Supabase/Local PostgreSQL에 설정을 암호화하고 재시작 시 복원한다. 키는 별도 `researchops-key` 볼륨에서 보관하며 앱은 read-only로 사용한다. Local은 `docker compose --profile local up -d --build --wait`로 준비한다. [설정·키 백업·복구 안내](settings.md)를 확인한다. 프로필 원본은 기존 호스트의 `private/`에서 보관하며 image에 들어가지 않는다.
 
 이력·보고서는 Compose 프로젝트의 `researchops-data` named volume에 보존된다. 정상 중지는 다음과 같다.
 

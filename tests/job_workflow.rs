@@ -99,6 +99,45 @@ fn recovery_keeps_a_runs_original_profile_scope() {
     assert!(!j.matches_profile(id, "different").unwrap());
 }
 #[test]
+fn uncertain_work_allows_original_credential_repair_and_fences_workspace_switches() {
+    use researchops::job_research::{
+        postgres::effective_fingerprint,
+        profile::{DatabaseConfig, JobProfile},
+        types::Role,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let j = Journal::open(&dir.path().join("scope.db")).unwrap();
+    let profile: JobProfile = serde_json::from_str(include_str!(
+        "../docs/integrations/job-profile.example.json"
+    ))
+    .unwrap();
+    let database:DatabaseConfig=serde_json::from_value(json!({"url":"postgres://user:old@db.exampleprojectref0000.supabase.co/postgres","schema":"private_jobs","workspace_id":uuid::Uuid::new_v4()})).unwrap();
+    let run = j.create("kr_daily", "2026-12-01").unwrap();
+    let id = run["id"].as_str().unwrap();
+    let fingerprint =
+        effective_fingerprint(&profile.fingerprint(&database).unwrap(), Role::KrDaily);
+    j.bind_profile(id, &fingerprint).unwrap();
+    let proof = j
+        .begin_readback(
+            id,
+            "session",
+            "original-proof-group",
+            &json!({}),
+            &json!({"observed":"pending"}),
+        )
+        .unwrap();
+    assert!(j.has_uncertain().unwrap());
+    let mut repaired = database.clone();
+    repaired.url = repaired.url.replace(":old@", ":new@");
+    j.ensure_reconnect(&profile, &repaired).unwrap();
+    let mut switched = database.clone();
+    switched.workspace_id = Some(uuid::Uuid::new_v4());
+    assert!(j.ensure_reconnect(&profile, &switched).is_err());
+    j.abort_readback(proof, "transaction_rolled_back").unwrap();
+    assert!(!j.has_uncertain().unwrap());
+    j.ensure_reconnect(&profile, &switched).unwrap();
+}
+#[test]
 fn report_bodies_and_proof_events_are_append_only_and_hash_checked() {
     use researchops::job_research::journal::ArtifactRecord;
     let dir = tempfile::tempdir().unwrap();

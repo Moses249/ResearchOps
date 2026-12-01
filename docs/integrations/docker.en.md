@@ -12,7 +12,7 @@ Open <http://127.0.0.1:8790>. Research data stays in the existing Supabase proje
 
 Use Connections to load the existing private profile, then connect the Supabase direct/session URL, search key and models. This chat's MCP authentication is not the application's PostgreSQL connection. Keep keys out of chat, Git, Dockerfile and Compose. Google is needed only for delivery; its callback is `http://127.0.0.1:8790/api/job-research/oauth/google/callback`. Perform operational research/email only within the user's requested scope.
 
-This Docker feature retains the existing session-memory connection policy. **Backend selection and encrypted persistent connection settings are a separate follow-up feature, not yet available.** Connections currently need re-entry after container restart. Keep the source profile in the host's existing ignored `private/` folder; it is excluded from the image.
+Connections are initially session-only. Explicitly enable **Initialize settings storage and encrypt** to persist encrypted settings in Supabase or Local PostgreSQL and restore them after restart. A separate `researchops-key` volume holds the key; the app mounts it read-only. Start Local with `docker compose --profile local up -d --build --wait`. See [setup, key backup and recovery](settings.en.md). Keep the original profile in the host's ignored `private/` folder; it is excluded from the image.
 
 History and reports persist in the project's `researchops-data` named volume. Normal shutdown and restart:
 

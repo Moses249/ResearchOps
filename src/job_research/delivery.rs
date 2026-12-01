@@ -207,6 +207,26 @@ impl Gmail {
         );
         Ok(())
     }
+    pub async fn verify_connection(&mut self, sender: &str) -> Result<()> {
+        let access = self.access().await?;
+        let response = self
+            .client
+            .get(format!("{}/profile", self.api_base))
+            .bearer_auth(access)
+            .timeout(super::sources::counted_timeout()?)
+            .send()
+            .await?;
+        let profile: Value =
+            serde_json::from_str(&super::sources::bounded_text(response, 100_000).await?)?;
+        ensure!(
+            profile["emailAddress"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(sender)),
+            "Google account outside allowed sender scope"
+        );
+        self.account = profile["emailAddress"].as_str().map(|s| s.to_lowercase());
+        Ok(())
+    }
     async fn access(&mut self) -> Result<String> {
         let t = self.token.as_ref().context("Gmail not connected")?;
         if t.expires > Instant::now() + Duration::from_secs(60) {

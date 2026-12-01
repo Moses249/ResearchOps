@@ -98,7 +98,7 @@ try {
     $report = (Request "/api/runs/$($run.id)/report").Content
     Assert ($report.Contains('**Gap:**')) 'Expected real evidence gap missing'
     # This explicitly initializes an isolated local archive; it never touches Supabase.
-    $local = Expect-Json (Request '/api/settings/storage/local/initialize' 'POST' @{backend='local';workspace_id=[guid]::NewGuid().ToString();url='';schema='research_archive';root_certificate=$null} $headers)
+    $local = Expect-Json (Request '/api/settings/storage/local/initialize' 'POST' @{backend='local';workspace_id=[guid]::NewGuid().ToString();url='';schema='research_archive';root_certificate=$null;profile=$testProfile} $headers)
     Assert ($local.saved -and $local.identity.backend -eq 'local') 'Local settings were not persisted'
     $null = Expect-Json (Request '/api/job-research/connections/mail' 'PUT' @{client_id='fixture-client';client_secret=$canary} $headers)
     $null = Expect-Json (Request '/api/connection' 'POST' @{base_url='https://example.org/v1';researcher_model='fixture';verifier_model='fixture';api_key=$canary} $headers)
@@ -122,13 +122,21 @@ try {
     $fixtureSql | & $Docker exec -i $dbContainer psql -v ON_ERROR_STOP=1 -U postgres -d postgres | Out-Null
     Assert ($LASTEXITCODE -eq 0) 'TLS fixture archive initialization failed'
     $cloudUrl=((Run-Docker @('exec',$container,'cat','/var/lib/researchops-db-app/url')) -join '').Replace('@local-db/researchops','@db.xxxxxxxxxxxxxxxxxxxx.supabase.co/postgres')
-    $cloudBody=@{profile=$cloudProfile;database=@{backend='supabase';url=$cloudUrl;schema='cloud_archive';root_certificate='/fixtures/server.crt'};initialize_settings=$true}
+    $cloudBody=@{profile=$cloudProfile;database=@{backend='supabase';url=$cloudUrl;schema='cloud_archive';root_certificate='/fixtures/ca.crt'};initialize_settings=$true}
     $invalidBody=@{profile=$cloudProfile;database=@{backend='supabase';url=$cloudUrl;schema='cloud_archive';root_certificate='/fixtures/missing-ca.crt'};initialize_settings=$true}
     $null=Expect-Json (Request '/api/settings/storage/connect' 'POST' $invalidBody $headers) 400
     Assert ((Expect-Json (Request '/api/settings/storage')).identity.workspace_id -eq $local.identity.workspace_id) 'Failed TLS connection replaced the active workspace'
-    $cloud=Expect-Json (Request '/api/settings/storage/connect' 'POST' $cloudBody $headers)
+    $cloudResponse=Request '/api/settings/storage/connect' 'POST' $cloudBody $headers
+    if($cloudResponse.StatusCode -ne 200) {
+        Compose @('logs','--tail','15','app','local-db') | Out-Host
+    }
+    $cloud=Expect-Json $cloudResponse
     Assert ($cloud.identity.backend -eq 'supabase') 'Supabase TLS adapter did not save the workspace'
     $null=Expect-Json (Request '/api/job-research/connections/mail' 'PUT' @{client_id='fixture-client';client_secret=$canary} $headers)
+    $allLogs=Compose @('logs','--no-color','app','key-init','local-secrets-init','local-db')
+    Assert (-not ($allLogs -join '').Contains($canary)) 'Container logs leaked a plaintext credential'
+    & $Docker exec $container sh -c 'grep -R -a -F -q "$1" /var/lib/researchops; status=$?; test "$status" -eq 1' sh $canary
+    Assert ($LASTEXITCODE -eq 0) 'Application data leaked a plaintext credential or could not be checked'
     Compose @('down') | Out-Host
     Compose @('up','-d','--wait','--wait-timeout','90') | Out-Host
     $script:base = App-Base

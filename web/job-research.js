@@ -30,7 +30,7 @@
   async function refreshConfig() {
     config=await api('/api/job-research/connections'); csrf=config.csrf;
     storageConfig=await api('/api/settings/storage');
-    $('capabilities').textContent=['database','search','model','mail'].map(k=>t(k)+': '+t(config[k]?.configured?'configured':'missing')).join(' · ')+' · '+t(config.operations_enabled?'operational':'read-only');
+    $('capabilities').textContent=['database','search','model','mail'].map(k=>t(k)+': '+t(config[k]?.tested?'connection-tested':config[k]?.configured?'configured':'missing')).join(' · ')+' · '+t(config.operations_enabled?'operational':'read-only');
     translate();
   }
   async function loadRuns() {
@@ -108,10 +108,11 @@
     $('storage-status').textContent=t(storageConfig.restore_failed?'storage-failed':storageConfig.restored?'storage-restored':storageConfig.saved?'storage-saved':'storage-session')+' · '+(storageConfig.selected_backend==='local'?t('local-postgres'):'Supabase');
     $('storage-restore').disabled=!storageConfig.bootstrap_present;
     $('storage-forget').disabled=!storageConfig.saved;
+    $('storage-enable').disabled=!config.profile||!config.database?.configured;
     const picker=$('workspace-picker'), previous=picker.value;
     picker.replaceChildren();
     for(const target of storageConfig.targets||[]){const option=el('option',(target.backend==='local'?t('local-postgres'):'Supabase')+' · '+target.workspace_id.slice(0,8));option.value=target.workspace_id;picker.append(option);}
-    if(previous)picker.value=previous;
+    if([...picker.options].some(o=>o.value===previous))picker.value=previous;
     $('workspace-select').disabled=!picker.options.length;
   }
   $('db-backend').onchange=()=>{
@@ -124,6 +125,8 @@
   $('storage-restore').onclick=async()=>{try{await api('/api/settings/storage/restore',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('storage-forget').onclick=async()=>{try{await api('/api/settings/storage/forget',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('workspace-select').onclick=async()=>{try{const target=(storageConfig.targets||[]).find(t=>t.workspace_id===$('workspace-picker').value);if(!target)return;await api('/api/settings/storage/select',target);pendingProfile=null;await refreshConfig();$('db-backend').value=storageConfig.selected_backend;}catch(e){fail(e,'settings-error');}};
+  $('model-test').onclick=async()=>{try{await api('/api/connection/test',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
+  $('mail-test').onclick=async()=>{try{await api('/api/job-research/connections/mail/test',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('db-form').onsubmit=async event=>{
     event.preventDefault();$('settings-error').textContent='';
     const backend=$('db-backend').value;
@@ -131,8 +134,9 @@
     try {
       if(backend==='local'){
         body.workspace_id=localWorkspaceId||(localWorkspaceId=crypto.randomUUID());
+        if(pendingProfile)body.profile=pendingProfile;
         await api('/api/settings/storage/local/initialize',body);
-        localWorkspaceId=null;
+        localWorkspaceId=null;pendingProfile=null;
       }else if(pendingProfile){
         await api('/api/settings/storage/connect',{profile:pendingProfile,database:body,initialize_settings:true});pendingProfile=null;
       }else{
@@ -140,6 +144,7 @@
         await api('/api/job-research/connections/database/test',{});
       }
       await refreshConfig();
+      if(!storageConfig.saved && config.database?.tested)$('storage-panel').open=true;
     }catch(e){fail(e,'settings-error');}
     $('db-url').value='';
   };

@@ -342,9 +342,17 @@ async fn storage_status(State(s): State<JobState>) -> Json<Value> {
 async fn local_initialize(
     State(s): State<JobState>,
     headers: HeaderMap,
-    Json(mut config): Json<DatabaseConfig>,
+    Json(mut input): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
+    let provided_profile = input
+        .as_object_mut()
+        .and_then(|v| v.remove("profile"))
+        .map(serde_json::from_value::<JobProfile>)
+        .transpose()
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_private_profile"))?;
+    let mut config: DatabaseConfig = serde_json::from_value(input)
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_database_config"))?;
     let _activity = s.activity.change().map_err(storage)?;
     idle(&s)?;
     if s.journal.has_uncertain().map_err(storage)? {
@@ -368,9 +376,9 @@ async fn local_initialize(
     }
     let mut settings = s.settings.lock().await;
     let mut c = s.connections.write().await;
-    let source = c
-        .profile
+    let source = provided_profile
         .as_ref()
+        .or(c.profile.as_ref())
         .ok_or(Error(StatusCode::BAD_REQUEST, "private_profile_missing"))?;
     let profile = crate::settings::local::initialize(&config, source)
         .await
@@ -540,8 +548,18 @@ async fn storage_connect(
     let mut c = s.connections.write().await;
     let archive = Archive::connect(&input.database, input.profile.clone())
         .await
-        .map_err(storage)?;
-    archive.preflight().await.map_err(storage)?;
+        .map_err(|_| {
+            Error(
+                StatusCode::BAD_REQUEST,
+                "database_tls_or_credentials_failed",
+            )
+        })?;
+    archive.preflight().await.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "contract_or_schema_preflight_failed",
+        )
+    })?;
     let mut next = c.clone();
     next.profile = Some(input.profile);
     next.database = Some(input.database);
@@ -549,9 +567,17 @@ async fn storage_connect(
     next.gmail = None;
     let saved = next.saved(&s.provider).await;
     if input.initialize_settings {
-        settings.initialize(&saved).await.map_err(storage)?;
+        settings
+            .initialize(&saved)
+            .await
+            .map_err(|_| Error(StatusCode::BAD_REQUEST, "settings_initialization_failed"))?;
     }
-    settings.save(&saved).await.map_err(storage)?;
+    settings.save(&saved).await.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "settings_save_failed_previous_connection_preserved",
+        )
+    })?;
     *c = next;
     Ok(Json(settings.status()))
 }
@@ -758,7 +784,31 @@ async fn test_connection(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
     idle(&s)?;
+    if kind == "mail" {
+        let mut settings = s.settings.lock().await;
+        let c = s.connections.read().await;
+        let profile = c
+            .profile
+            .as_ref()
+            .ok_or(Error(StatusCode::BAD_REQUEST, "private_profile_missing"))?;
+        let gmail = c
+            .gmail
+            .as_ref()
+            .ok_or(Error(StatusCode::BAD_REQUEST, "google_connection_missing"))?;
+        gmail
+            .lock()
+            .await
+            .verify_connection(&profile.allowed_sender)
+            .await
+            .map_err(|_| Error(StatusCode::BAD_REQUEST, "google_authorization_failed"))?;
+        settings
+            .persist(&c.saved(&s.provider).await)
+            .await
+            .map_err(storage)?;
+        return Ok(Json(json!({"tested":true})));
+    }
     if kind != "database" {
         return Err(Error(
             StatusCode::BAD_REQUEST,

@@ -233,6 +233,7 @@ impl SettingsService {
         let store = SettingsStore::new(
             postgres::connect(&bootstrap.database, &bootstrap.project_ref).await?,
         );
+        store.verify().await?;
         let expected = self
             .active
             .as_ref()

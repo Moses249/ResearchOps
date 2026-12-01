@@ -10,3 +10,4 @@
 *.settings-bootstrap.enc
 *.settings.key
 *.workspace-*.enc
+/supabase/.temp/

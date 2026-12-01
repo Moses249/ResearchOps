@@ -124,11 +124,16 @@ async fn exercise(config: DatabaseConfig) -> Result<()> {
     // A crash after remote commit but before activating the bootstrap is recoverable
     // through the encrypted, non-active workspace intent.
     std::fs::remove_file(journal.with_extension("settings-bootstrap.enc"))?;
-    let mut interrupted=SettingsService::with_key(&journal,KeyLocation::File(dir.path().join("key-volume/master.key")));
+    let mut interrupted = SettingsService::with_key(
+        &journal,
+        KeyLocation::File(dir.path().join("key-volume/master.key")),
+    );
     assert!(interrupted.restore().await?.is_none());
-    let known=interrupted.targets()?;
-    assert_eq!(known.len(),1);
-    interrupted.select_checked(&known[0].identity,|_|Ok(())).await?;
+    let known = interrupted.targets()?;
+    assert_eq!(known.len(), 1);
+    interrupted
+        .select_checked(&known[0].identity, |_| Ok(()))
+        .await?;
     assert!(interrupted.status()["restored"].as_bool().unwrap());
     // Forget removes settings only; the archive and its pinned contract remain.
     restarted.forget().await?;

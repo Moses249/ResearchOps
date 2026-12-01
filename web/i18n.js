@@ -116,7 +116,10 @@ window.jobMessages={
     "local_initialization_failed_active_database_preserved": "로컬 DB 준비 실패. Compose local 서비스와 권한을 확인하세요. 기존 연결은 유지됩니다.",
     "workspace-picker": "저장된 작업 공간",
     "workspace-select": "선택한 연결로 전환",
-    "profile-staged": "대상 프로필을 준비했습니다. DB 주소와 함께 연결하면 프로필·DB를 한 번에 검증하고 설정 스키마를 준비합니다. 기존 연결은 성공 후 전환합니다."
+    "profile-staged": "대상 프로필을 준비했습니다. DB 주소와 함께 연결하면 프로필·DB를 한 번에 검증하고 설정 스키마를 준비합니다. 기존 연결은 성공 후 전환합니다.",
+    "test-model": "모델 연결 확인",
+    "test-mail": "메일 계정 다시 확인",
+    "connection-tested": "연결 확인됨"
   },
   "en": {
     "skip": "Skip to content",
@@ -234,6 +237,9 @@ window.jobMessages={
     "local_initialization_failed_active_database_preserved": "Local database initialization failed. Check the Compose local service and permissions. The active connection is preserved.",
     "workspace-picker": "Saved workspaces",
     "workspace-select": "Switch to selected workspace",
-    "profile-staged": "Target profile prepared. Connect its DB to validate both together and initialize settings storage. The active connection changes only after success."
+    "profile-staged": "Target profile prepared. Connect its DB to validate both together and initialize settings storage. The active connection changes only after success.",
+    "test-model": "Test model connection",
+    "test-mail": "Recheck mail account",
+    "connection-tested": "Verified"
   }
 };
