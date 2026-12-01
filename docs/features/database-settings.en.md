@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** test · owner @Moses249 · release unassigned
 
 # Database selection and persistent connection settings
 
@@ -113,7 +113,7 @@ Never test with operational secrets or production DBs. Exercise Supabase policy 
 
 ## Verification
 
-Requirements only. Backend selection and persistent connection settings have not been implemented or verified.
+Implementation gate observed at `0bd42a0`: formatting, locked all-target clippy, 89 passing tests (one existing private-template test ignored), actual isolated non-superuser PostgreSQL/HTTP, Docker TLS/backend/restart/outage/canary checks, naming and Linux/Windows CI passed. Independent criterion verification follows. Production Supabase and actual email remain unverified.
 
 ## Checkpoint record
 

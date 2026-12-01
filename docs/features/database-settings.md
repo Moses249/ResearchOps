@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** test · owner @Moses249 · release unassigned
 
 # DB 선택과 연결 설정 영구 보관
 
@@ -113,7 +113,7 @@ Supabase 설정 schema 초기화는 공개 검토 가능한 migration SQL을 준
 
 ## Verification
 
-요구사항만 기록했다. DB 선택과 연결 설정 영구 보관은 아직 구현·검증되지 않았다.
+Implementation gate observed at `0bd42a0`: `cargo fmt -- --check`, locked all-target clippy, 89 passing tests (one existing private-template test ignored), real isolated non-superuser PostgreSQL/HTTP, Docker TLS/backend/restart/outage/canary checks, naming and Linux/Windows CI passed. Independent criterion verification follows; production Supabase and actual email remain unverified.
 
 ## Checkpoint record
 
