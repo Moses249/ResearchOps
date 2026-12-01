@@ -137,6 +137,11 @@ try {
     Assert (-not ($allLogs -join '').Contains($canary)) 'Container logs leaked a plaintext credential'
     & $Docker exec $container sh -c 'grep -R -a -F -q "$1" /var/lib/researchops; status=$?; test "$status" -eq 1' sh $canary
     Assert ($LASTEXITCODE -eq 0) 'Application data leaked a plaintext credential or could not be checked'
+    # A failed durable save must not replace the previously active model connection.
+    Compose @('stop','local-db') | Out-Host
+    $null=Expect-Json (Request '/api/connection' 'POST' @{base_url='https://example.net/v1';researcher_model='replacement';verifier_model='replacement';api_key='rejected-fixture-key'} $headers) 400
+    Assert ((Expect-Json (Request '/api/connection')).base_url -eq 'https://example.org/v1') 'Failed settings save replaced the active model'
+    Compose @('up','-d','--wait','--wait-timeout','90','local-db') | Out-Host
     Compose @('down') | Out-Host
     Compose @('up','-d','--wait','--wait-timeout','90') | Out-Host
     $script:base = App-Base

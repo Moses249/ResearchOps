@@ -144,5 +144,131 @@ async fn exercise(config: DatabaseConfig) -> Result<()> {
         .fetch_one(&pool)
         .await?;
     assert_eq!(count, 0);
+    improvement_scope_http(&config, &profile).await?;
+    Ok(())
+}
+
+struct Preview(std::process::Child);
+impl Drop for Preview {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+async fn improvement_scope_http(config: &DatabaseConfig, profile: &JobProfile) -> Result<()> {
+    use researchops::job_research::{
+        journal::{ArtifactRecord, Journal},
+        postgres::effective_fingerprint,
+        types::Role,
+    };
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("http.db");
+    let mut process = Command::new(env!("CARGO_BIN_EXE_researchops"))
+        .arg("--db")
+        .arg(&path)
+        .args(["serve", "--port", "0"])
+        .env("RESEARCHOPS_KEY_FILE", dir.path().join("key"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdout = BufReader::new(process.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line)?;
+    let _process = Preview(process);
+    let port: u16 = line.trim().rsplit(':').next().unwrap().parse()?;
+    let base = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let state: serde_json::Value = client
+        .get(format!("{base}/api/job-research/connections"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let csrf = state["csrf"].as_str().unwrap();
+    client
+        .put(format!("{base}/api/job-research/connections/profile"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(profile)
+        .send()
+        .await?
+        .error_for_status()?;
+    client
+        .put(format!("{base}/api/job-research/connections/database"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(config)
+        .send()
+        .await?
+        .error_for_status()?;
+    client
+        .post(format!("{base}/api/job-research/connections/database/test"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(&json!({}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let journal = Journal::open(&path)?;
+    let parent = journal.create(
+        "weekly",
+        &researchops::execution::kst_date(researchops::engine::now()),
+    )?;
+    let id = parent["id"].as_str().unwrap();
+    let fingerprint = effective_fingerprint(&profile.fingerprint(config)?, Role::Weekly);
+    journal.bind_profile(id, &fingerprint)?;
+    journal.bind_preparation(id, "original-preparation", "2026-12-01")?;
+    let artifact = journal.save_artifact(ArtifactRecord {
+        run: id,
+        input_hash: "fixture",
+        template_hash: "fixture",
+        html: "<p>incomplete fixture</p>",
+        plain: "incomplete fixture",
+        manifest: &json!({}),
+        gates: &json!({"missing":["full_assessment_readback"]}),
+    })?;
+    let input = json!({"artifact_id":artifact,"gap":"full_assessment_readback"});
+    let child: serde_json::Value = client
+        .post(format!("{base}/api/job-research/runs/{id}/improvements"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(&input)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(journal.matches_profile(child["id"].as_str().unwrap(), &fingerprint)?);
+    assert_eq!(
+        journal.detail(child["id"].as_str().unwrap())?["remote_id"],
+        "original-preparation"
+    );
+    let mut changed = profile.clone();
+    changed.version = "changed".into();
+    client
+        .put(format!("{base}/api/job-research/connections/profile"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(&changed)
+        .send()
+        .await?
+        .error_for_status()?;
+    client
+        .post(format!("{base}/api/job-research/connections/database/test"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(&json!({}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let rejected = client
+        .post(format!("{base}/api/job-research/runs/{id}/improvements"))
+        .header("X-ResearchOps-CSRF", csrf)
+        .json(&input)
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), reqwest::StatusCode::CONFLICT);
     Ok(())
 }
