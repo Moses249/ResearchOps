@@ -1,10 +1,10 @@
 # ADR 0001 — Persistent encrypted connection settings
 
-Status: accepted for implementation, 2026-12-01; maintainer approved feature #10 Design fbd4f41 in chat. Current runtime remains unchanged until implementation/verification.
+Status: accepted and implemented, 2026-12-01; maintainer approved feature #10 Design fbd4f41. Independent verification passed for implementation 0bd42a0; production credential setup remains explicit.
 
 Current connections live only in server memory. The maintainer requested Local/Supabase selection and restoration across restarts while keeping their active environment on Supabase. This changes the shared credential policy and workspace identity model, not just the Docker image.
 
-Proposed decision:
+Decision:
 
 - Persist encrypted configuration envelopes in the selected PostgreSQL workspace. Include backend/workspace/configuration kind in authenticated encryption metadata. No plaintext secrets in API responses, logs, images or journal diagnostics.
 - Retain a minimal encrypted local bootstrap to reach the chosen DB. Protect its master key separately: dedicated read-only app key volume in Docker, user-scoped Credential Manager on Windows, explicitly initialized owner-only key file on headless Linux.

@@ -1,4 +1,4 @@
-> **phase:** test · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # DB 선택과 연결 설정 영구 보관
 
@@ -113,7 +113,34 @@ Supabase 설정 schema 초기화는 공개 검토 가능한 migration SQL을 준
 
 ## Verification
 
-Implementation gate observed at `0bd42a0`: `cargo fmt -- --check`, locked all-target clippy, 89 passing tests (one existing private-template test ignored), real isolated non-superuser PostgreSQL/HTTP, Docker TLS/backend/restart/outage/canary checks, naming and Linux/Windows CI passed. Independent criterion verification follows; production Supabase and actual email remain unverified.
+- **verdict:** PASS (AC-1–7), 2026-12-01
+- **Tester:** fresh read-only `/root/database_settings_final_qa`; no tracked files edited by the tester.
+- **Verified code:** `0bd42a0`; documentation HEAD `217d4b9`. [Rust CI](https://github.com/Moses249/ResearchOps/actions/runs/46629508511), [PostgreSQL](https://github.com/Moses249/ResearchOps/actions/runs/46629508581), [Docker](https://github.com/Moses249/ResearchOps/actions/runs/46629508544), [naming](https://github.com/Moses249/ResearchOps/actions/runs/46629508690) passed. Windows and Linux checks passed.
+
+| AC / case | Expected, including boundary/negative cases | Observed | Result |
+| --- | --- | --- | --- |
+| AC-1 / C1 | Supabase 기본값, 양 backend 저장·복원·재선택; 선택만으로 업무 실행/삭제 금지 | 독립 native 기본값·이력 검사 및 실제 Docker 재생성 후 Supabase 복원/양 작업 공간 재선택 | PASS |
+| AC-2 / C2 | 실제 Local 업무 스키마·조사·평가·랭킹·보고서, cloud TLS/project/schema/pin 검증 유지 | 일반 DB 역할로 운영용 `db/local/archive-v1.sql`을 초기화해 생성/claim/임대 fencing/append/평가/랭킹/manifest를 독립 실행. 잘못된 lease·미평가 finalize·미확인 priority·변조 manifest 거절. 실제 Local 템플릿을 `report::draft`로 렌더링. 실제 VerifyFull cloud fixture 및 TLS 실패 시 기존 공간 보존 | PASS |
+| AC-3 / C3 | AEAD·nonce/AAD, 비밀 비반환, 빈 동일 연결 키 유지, 명시적 잊기와 이력 보존 | 암호화/변조·다른 key/context 거절, DB/log/app-data/image canary 검사, 별도 read-only key volume 통과. 독립 localhost 모델이 빈 키 제출 후 원래 Authorization을 관측했고 GET은 비밀을 반환하지 않음. 검색·동일 OAuth client 보존 경로 검토 | PASS |
+| AC-4 / C4 | 최소 bootstrap 복원, 잘못된/누락 key·손상·DB 장애 실패 처리, 최초 저장 응답 유실 복구·원자 전환 | 손상 bootstrap에서도 health/jobs 열림과 restore_failed 확인. 원래 key 없이 재생성 거절. active pointer 삭제 후 실제 DB 행 선택 복원, CAS/멱등 stale 응답 거절, DB 중단 중 저장 실패 후 기존 모델 유지 | PASS |
+| AC-5 / C5 | 활성/불확실 업무 전환 차단, 원래 범위 재연결 허용, 기존 run/report/receipt 재해석 금지 | 독립 omitted/null legacy·비밀번호만 복구, UUID 채택/초기화·legacy downgrade 거절, 활성 실행 중 잊기 차단. 실제 HTTP/PG에서 보완 작업의 부모 fingerprint 상속·다른 프로필 거절. 실행/보고서/전달/proof group caller 검토 | PASS |
+| AC-6 / C6 | 의미 있는 실제 어댑터/재시작/음성 검사·독립 QA·CI | 전체 89 passed, 기존 private-template 1 ignored; fmt/clippy/naming 통과. 독립 13개 native 음성/회귀 검사, 실제 Local SQL 업무·템플릿, Docker 양 backend TLS/재시작/장애·canary 및 Linux/Windows CI 통과 | PASS |
+| AC-7 / C7 | 한·영 저장/복원/검증/실패 구분과 초기화·키/백업/복구·운영 한계 안내 | 양 언어의 HTML 문구 58개를 독립 실행 검증. 복구 문서 검토. 구현 담당자의 보조 browser 관측: 양 언어 dialog, Supabase 기본값, Local 안내, 접힌 보관 설정 및 사용 불가 동작 비활성 | PASS |
+
+### Dimensions exercised
+
+| Dimension | Disposition |
+| --- | --- |
+| Functional / boundary / negative | Applied: 양 backend·초기화·저장·복원·전환·잊기 및 잘못된 입력 |
+| State / integrity | Applied: CAS/readback, recovery pointer, 이력, workspace, lease, uncertainty, manifest |
+| Interface / compatibility | Applied: omitted/null legacy, 명시적 UUID, 빈 비밀, redacted GET |
+| Security / failure | Applied: CSRF/Host/Origin, AEAD, key loss/corruption, TLS/project, canary, Docker 분리, DB outage |
+| Regression | **Applied**: `web/app.js`, `web/job-research.js`, `src/web.rs`, 연결/OAuth·execute/improve/report/delivery·fingerprint/proof-group caller |
+| Localization / usability | Applied: 양 언어 문구·문서; browser 관측은 구현 담당자의 보조 증거이며 최종 주관적 UX 평가는 유지보수자에게 남김 |
+| Performance/load | Skipped: 처리량 AC 없음. 유한 시작/연결 timeout 검토 |
+| SaaS/multi-user | Skipped: 승인된 개인 로컬 기능 범위 밖 |
+
+독립 증거는 ignored `.tools/qa-settings-{independent,operational-local,template,locale}.log`, 구현 게이트는 `.tools/settings-gate-{tests,clippy,docker}.log`에 보존한다. 운영 Supabase·실제 조사 완료·외부 모델 서비스·메일 전달은 실행하지 않았고 완료로 주장하지 않는다. 합성 데이터는 테스트이며 실제 근거가 없는 보고서는 미완료로 표시한다. 기존 private pinned-template 테스트 1개는 private input이 없어 제외했다.
 
 ## Checkpoint record
 

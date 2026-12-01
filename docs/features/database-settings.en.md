@@ -1,4 +1,4 @@
-> **phase:** test · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Database selection and persistent connection settings
 
@@ -113,7 +113,34 @@ Never test with operational secrets or production DBs. Exercise Supabase policy 
 
 ## Verification
 
-Implementation gate observed at `0bd42a0`: formatting, locked all-target clippy, 89 passing tests (one existing private-template test ignored), actual isolated non-superuser PostgreSQL/HTTP, Docker TLS/backend/restart/outage/canary checks, naming and Linux/Windows CI passed. Independent criterion verification follows. Production Supabase and actual email remain unverified.
+- **verdict:** PASS for AC-1–7, 2026-12-01
+- **Tester:** fresh read-only `/root/database_settings_final_qa`; no tracked files edited by the tester.
+- **Verified code:** `0bd42a0`, documentation HEAD `217d4b9`. [Rust CI](https://github.com/Moses249/ResearchOps/actions/runs/46629508511), [PostgreSQL](https://github.com/Moses249/ResearchOps/actions/runs/46629508581), [Docker](https://github.com/Moses249/ResearchOps/actions/runs/46629508544), [naming](https://github.com/Moses249/ResearchOps/actions/runs/46629508690) passed, including Linux and Windows.
+
+| AC / case | Expected including boundaries and negatives | Observed | Result |
+| --- | --- | --- | --- |
+| AC-1 / C1 | Supabase default, saved selection, restart/reselection, no research execution/deletion from selecting | Independent native default/history probes; actual Docker recreation restored Supabase and reselected both workspaces | PASS |
+| AC-2 / C2 | Operational Local workflow; cloud TLS/project/schema/pins retained | Independently initialized actual `db/local/archive-v1.sql` as a non-superuser; exercised search/start/claim/fencing/append/assessment/ranking/current manifest. Wrong lease, unassessed finalization, pending priorities and tampered manifest rejected. Operational template rendered through `report::draft`. Real VerifyFull cloud transport fixture and failed-TLS preservation passed | PASS |
+| AC-3 / C3 | AEAD/AAD/nonce, redacted secrets, same-connection blank-secret preservation, explicit forget/history retention | Encryption/tamper/wrong-key/context tests and DB/log/app-data/image canaries passed; separate read-only key volume verified. Independent localhost model observed the original Authorization after blank-key submission; GET stayed redacted. Search/same-client OAuth paths reviewed | PASS |
+| AC-4 / C4 | Bootstrap restoration; safe wrong/missing key, corruption, DB outage and interrupted activation; atomic save/switch | Corrupt-bootstrap startup retained health/jobs with restore_failed; missing key could not regenerate. Real DB record restored after active-pointer removal; CAS/idempotent stale retry rejection; DB outage preserved active model after failed durable save | PASS |
+| AC-5 / C5 | Active/uncertain fencing; exact original recovery; immutable historical scope | Independent omitted/null legacy and password repair; UUID adoption/init/downgrade rejection; active forget blocked. Real HTTP/PG improvement inherited parent fingerprint and rejected changed profile. Execution/report/delivery/proof callers reviewed | PASS |
+| AC-6 / C6 | Meaningful isolated adapter/restart/error/secrecy/QA/CI | 89 tests passed; one inherited private-template test ignored. Formatting/clippy/naming passed. Independent 13 native negative/regression checks, operational Local SQL/template, Docker dual-backend TLS/restart/outage/canaries, Linux/Windows CI passed | PASS |
+| AC-7 / C7 | Bilingual saved/restored/tested/failure states; initialization/key backup/recovery/production limits | All 58 HTML keys independently resolved in both languages; recovery docs reviewed. Supplemental parent browser observations confirmed bilingual dialogs, Supabase default, Local guidance, collapsed storage and disabled unavailable controls | PASS |
+
+### Dimensions exercised
+
+| Dimension | Disposition |
+| --- | --- |
+| Functional/boundary/negative | Applied to both backends, initialization, save/restore/select/forget and invalid inputs |
+| State/integrity | Applied: CAS/readback, recovery pointers, history, identity, leases, uncertainty, manifests |
+| Interface/compatibility | Applied: omitted/null legacy, explicit UUID, blank secrets, redacted GET |
+| Security/failure | Applied: CSRF/Host/Origin, AEAD, key loss/corruption, TLS/project, canaries, Docker separation and DB outage |
+| Regression | **Applied:** document/job web callers, model/connection/OAuth, execution/improvement/report/delivery, fingerprint/proof-group paths |
+| Localization/usability | Applied: bilingual reference execution/docs; parent browser observations are supplemental, subjective UX judgment remains with the maintainer |
+| Performance/load | Skipped: no throughput AC; bounded startup/connection timeouts reviewed |
+| SaaS/multi-user | Skipped: outside approved local single-user scope |
+
+Ignored local evidence: `.tools/qa-settings-{independent,operational-local,template,locale}.log` and implementation gate `.tools/settings-gate-{tests,clippy,docker}.log`. No production Supabase, actual research completion, external model service or email delivery was exercised or asserted. Synthetic observations remain test evidence; reports remain incomplete where real evidence is absent. The inherited private pinned-template test was excluded because its private input is unavailable.
 
 ## Checkpoint record
 
