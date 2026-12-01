@@ -4,11 +4,8 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
-use sqlx::{
-    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
-    ConnectOptions, PgPool, Row,
-};
-use std::{str::FromStr, time::Duration};
+use sqlx::{PgPool, Row};
+use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -394,39 +391,29 @@ impl Archive {
     pub async fn connect(config: &DatabaseConfig, profile: JobProfile) -> Result<Self> {
         profile.validate()?;
         ensure!(
+            matches!(
+                (config.backend, profile.contract.version.as_str()),
+                (crate::settings::types::DatabaseBackend::Supabase, "v2.0")
+                    | (
+                        crate::settings::types::DatabaseBackend::Local,
+                        "local-job-v1"
+                    )
+            ),
+            "contract backend mismatch"
+        );
+        ensure!(
             config.schema == profile.schema,
             "database schema outside private profile scope"
         );
         let schema = quoted_schema(&config.schema)?;
-        let mut options = PgConnectOptions::from_str(&config.url)
-            .map_err(|_| anyhow::anyhow!("invalid PostgreSQL connection"))?
-            .ssl_mode(PgSslMode::VerifyFull)
-            .options([("statement_timeout", "10000"), ("lock_timeout", "3000")])
-            .disable_statement_logging();
-        if let Some(cert) = &config.root_certificate {
-            options = options.ssl_root_cert(cert);
-        }
-        let direct = options.get_host() == format!("db.{}.supabase.co", profile.project_ref);
-        let pooled = options.get_host().ends_with(".pooler.supabase.com")
-            && options
-                .get_username()
-                .ends_with(&format!(".{}", profile.project_ref));
-        ensure!(
-            (direct || pooled) && options.get_database() == Some("postgres"),
-            "connection outside pinned Supabase project scope"
-        );
-        let pool = PgPoolOptions::new()
-            .max_connections(4)
-            .acquire_timeout(Duration::from_secs(10))
-            .connect_with(options)
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "database connection failed; check credentials, TLS certificate and network"
-                )
-            })?;
+        let pool = crate::settings::postgres::connect(config, &profile.project_ref).await?;
         let fingerprint = profile.fingerprint(config)?;
-        let proof_group=crate::engine::hash(&json!({"project":profile.project_ref,"schema":profile.schema,"contract":profile.contract,"template":profile.template}).to_string());
+        let mut proof = json!({"project":profile.project_ref,"schema":profile.schema,"contract":profile.contract,"template":profile.template});
+        if config.workspace_id.is_some() {
+            proof["backend"] = json!(config.backend);
+            proof["workspace_id"] = json!(config.workspace_id);
+        }
+        let proof_group = crate::engine::hash(&proof.to_string());
         Ok(Self {
             pool,
             schema,

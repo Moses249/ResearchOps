@@ -15,7 +15,7 @@ function Run-Docker([string[]]$Arguments) {
     return $result
 }
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
-function Compose([string[]]$Arguments) { Run-Docker (@('compose', '--project-directory', $root, '-p', $project, '-f', $config) + $Arguments) }
+function Compose([string[]]$Arguments) { Run-Docker (@('compose', '--project-directory', $root, '-p', $project, '-f', $config, '--profile', 'local') + $Arguments) }
 function Container-Info { return (Run-Docker @('inspect', (Compose @('ps','-q','app')))) | ConvertFrom-Json | Select-Object -First 1 }
 function App-Base {
     $info = Container-Info
@@ -48,9 +48,17 @@ try {
         Assert (-not [IO.File]::ReadAllText($file.FullName).Contains($canary)) 'Secret canary entered build context'
     }
     if (-not $SkipBuild) { Run-Docker @('build','--target','runtime','-t','researchops-app:latest','.') | Out-Host }
-    $settings = (Run-Docker @('compose','-p',$project,'-f',(Join-Path $root 'compose.yaml'),'config','--format','json')) | ConvertFrom-Json
-    $settings.services.app.PSObject.Properties.Remove('build')
-    $settings.services.app | Add-Member -NotePropertyName image -NotePropertyValue 'researchops-app:latest' -Force
+    $settings = (Run-Docker @('compose','-p',$project,'-f',(Join-Path $root 'compose.yaml'),'--profile','local','config','--format','json')) | ConvertFrom-Json
+    foreach ($service in @('app','key-init','local-secrets-init')) {
+        $settings.services.$service.PSObject.Properties.Remove('build')
+        $settings.services.$service | Add-Member -NotePropertyName image -NotePropertyValue 'researchops-app:latest' -Force
+    }
+    # Supabase transport fixture stays inside this UUID-isolated network.
+    $fixtures=Join-Path $root 'tests/fixtures/settings'
+    $settings.services.app.volumes += [pscustomobject]@{type='bind';source=$fixtures;target='/fixtures';read_only=$true}
+    $settings.services.'local-db'.volumes += [pscustomobject]@{type='bind';source=$fixtures;target='/fixtures';read_only=$true}
+    $settings.services.'local-db' | Add-Member -NotePropertyName entrypoint -NotePropertyValue @('/bin/sh','-c','cp /fixtures/server.crt /tmp/server.crt; cp /fixtures/server.key /tmp/server.key; chmod 600 /tmp/server.key; chown postgres:postgres /tmp/server.crt /tmp/server.key; exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key') -Force
+    $settings.services.'local-db' | Add-Member -NotePropertyName networks -NotePropertyValue @{default=@{aliases=@('db.xxxxxxxxxxxxxxxxxxxx.supabase.co')}} -Force
     $settings.services.app.ports[0].published = '0'
     $settings | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $config -Encoding utf8
     $started = $true
@@ -64,7 +72,7 @@ try {
     Assert ($info.HostConfig.CapDrop -contains 'ALL') 'Capabilities not dropped'
     Assert (($info.HostConfig.SecurityOpt -join ',') -match 'no-new-privileges') 'Privilege escalation not blocked'
     Assert ($info.HostConfig.NetworkMode -ne 'host') 'Host networking enabled'
-    Assert (-not ($info.Mounts | Where-Object { $_.Type -eq 'bind' })) 'Unexpected host bind mount'
+    Assert (-not ($info.Mounts | Where-Object { $_.Type -eq 'bind' -and ($_.Destination -ne '/fixtures' -or $_.RW) })) 'Unexpected host bind mount'
     $container = $info.Id
     Assert ((Run-Docker @('exec',$container,'id','-u')) -eq '10001') 'Actual runtime is root'
     Run-Docker @('exec',$container,'sh','-c','test ! -e /build && test ! -e /private && test ! -e /var/run/docker.sock') | Out-Host
@@ -89,15 +97,59 @@ try {
     Assert ($worked.processed -eq 3) 'Synthetic evidence workflow did not execute'
     $report = (Request "/api/runs/$($run.id)/report").Content
     Assert ($report.Contains('**Gap:**')) 'Expected real evidence gap missing'
+    # This explicitly initializes an isolated local archive; it never touches Supabase.
+    $local = Expect-Json (Request '/api/settings/storage/local/initialize' 'POST' @{backend='local';workspace_id=[guid]::NewGuid().ToString();url='';schema='research_archive';root_certificate=$null} $headers)
+    Assert ($local.saved -and $local.identity.backend -eq 'local') 'Local settings were not persisted'
+    $null = Expect-Json (Request '/api/job-research/connections/mail' 'PUT' @{client_id='fixture-client';client_secret=$canary} $headers)
+    $null = Expect-Json (Request '/api/connection' 'POST' @{base_url='https://example.org/v1';researcher_model='fixture';verifier_model='fixture';api_key=$canary} $headers)
+    $keyBefore = Run-Docker @('exec',$container,'sha256sum','/var/lib/researchops-key/master.key')
+    $keyMount = $info.Mounts | Where-Object Destination -eq '/var/lib/researchops-key'
+    Assert ($keyMount -and -not $keyMount.RW) 'App key volume is not read-only'
+    $dbContainer = Compose @('ps','-q','local-db')
+    $dump = Run-Docker @('exec',$dbContainer,'psql','-U','postgres','-d','researchops','-Atc','SELECT envelope::text FROM researchops_settings.workspaces')
+    Assert (-not ($dump -join '').Contains($canary)) 'Settings DB leaked a plaintext credential'
+    # Exercise the real Supabase adapter with TLS hostname verification and observed pins.
+    $cloudProfile=Get-Content (Join-Path $root 'docs/integrations/job-profile.example.json') -Raw | ConvertFrom-Json
+    $cloudProfile.project_ref='x'*20; $cloudProfile.schema='cloud_archive'
+    $contract='Isolated transport fixture: project xxxxxxxxxxxxxxxxxxxx; schema cloud_archive; no production completion.'
+    $template=Get-Content (Join-Path $root 'db/local/report-v1.json') -Raw
+    $cloudProfile.contract.md5=[Convert]::ToHexString([Security.Cryptography.MD5]::HashData([Text.Encoding]::UTF8.GetBytes($contract))).ToLowerInvariant()
+    $cloudProfile.template.md5=[Convert]::ToHexString([Security.Cryptography.MD5]::HashData([Text.Encoding]::UTF8.GetBytes($template))).ToLowerInvariant()
+    $contract64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($contract))
+    $template64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($template))
+    $archiveSql=(Get-Content (Join-Path $root 'db/local/archive-v1.sql') -Raw).Replace('__SCHEMA__','cloud_archive')
+    $fixtureSql="GRANT CREATE ON DATABASE postgres TO researchops; SET ROLE researchops; $archiveSql INSERT INTO cloud_archive.execution_contracts(version,body) VALUES('v2.0',convert_from(decode('$contract64','base64'),'UTF8')),('report-template-v2',convert_from(decode('$template64','base64'),'UTF8'));"
+    $fixtureSql | & $Docker exec -i $dbContainer psql -v ON_ERROR_STOP=1 -U postgres -d postgres | Out-Null
+    Assert ($LASTEXITCODE -eq 0) 'TLS fixture archive initialization failed'
+    $cloudUrl=((Run-Docker @('exec',$container,'cat','/var/lib/researchops-db-app/url')) -join '').Replace('@local-db/researchops','@db.xxxxxxxxxxxxxxxxxxxx.supabase.co/postgres')
+    $cloudBody=@{profile=$cloudProfile;database=@{backend='supabase';url=$cloudUrl;schema='cloud_archive';root_certificate='/fixtures/server.crt'};initialize_settings=$true}
+    $invalidBody=@{profile=$cloudProfile;database=@{backend='supabase';url=$cloudUrl;schema='cloud_archive';root_certificate='/fixtures/missing-ca.crt'};initialize_settings=$true}
+    $null=Expect-Json (Request '/api/settings/storage/connect' 'POST' $invalidBody $headers) 400
+    Assert ((Expect-Json (Request '/api/settings/storage')).identity.workspace_id -eq $local.identity.workspace_id) 'Failed TLS connection replaced the active workspace'
+    $cloud=Expect-Json (Request '/api/settings/storage/connect' 'POST' $cloudBody $headers)
+    Assert ($cloud.identity.backend -eq 'supabase') 'Supabase TLS adapter did not save the workspace'
+    $null=Expect-Json (Request '/api/job-research/connections/mail' 'PUT' @{client_id='fixture-client';client_secret=$canary} $headers)
     Compose @('down') | Out-Host
     Compose @('up','-d','--wait','--wait-timeout','90') | Out-Host
     $script:base = App-Base
     Assert ((Request "/api/runs/$($run.id)/report").Content -eq $report) 'Report changed or disappeared after recreation'
     Assert ((Expect-Json (Request "/api/job-research/runs/$($job.id)")).id -eq $job.id) 'Job history disappeared after recreation'
     $restored = Expect-Json (Request '/api/job-research/connections')
-    Assert (-not $restored.search.configured -and -not $restored.profile -and -not $restored.mail.configured) 'Session credentials unexpectedly persisted'
+    Assert ($restored.search.configured -and $restored.profile -and $restored.mail.configured -and $restored.model.configured) 'Encrypted connections failed to restore'
+    Assert (-not $restored.database.tested -and -not $restored.model.tested -and -not $restored.mail.tested) 'Restored settings were incorrectly marked tested'
+    $storage = Expect-Json (Request '/api/settings/storage')
+    Assert ($storage.restored -and $storage.identity.backend -eq 'supabase') 'Restored workspace identity changed'
+    $keyAfter = Run-Docker @('exec',(Container-Info).Id,'sha256sum','/var/lib/researchops-key/master.key')
+    Assert (($keyBefore -join '') -eq ($keyAfter -join '')) 'Master key changed after recreation'
     Assert ($restored.csrf -ne $cfg.csrf) 'Session CSRF token was reused after recreation'
-    Write-Host 'PASS: Docker health, loopback port, nonroot/security, context canaries, CSRF/Origin/Host, callback, actual report persistence and session reset.'
+    $headers=@{'X-ResearchOps-CSRF'=$restored.csrf}
+    $null=Expect-Json (Request '/api/settings/storage/select' 'POST' $local.identity $headers)
+    Assert ((Expect-Json (Request '/api/settings/storage')).identity.workspace_id -eq $local.identity.workspace_id) 'Saved local workspace could not be reselected'
+    $null=Expect-Json (Request '/api/settings/storage/select' 'POST' $cloud.identity $headers)
+    $null=Expect-Json (Request '/api/settings/storage/forget' 'POST' @{} $headers)
+    Assert ((Request "/api/runs/$($run.id)/report").Content -eq $report) 'Forgetting settings deleted a report'
+    Assert (-not (Expect-Json (Request '/api/job-research/connections')).search.configured) 'Forgotten credentials remain active'
+    Write-Host 'PASS: Docker security/canaries, local non-superuser PostgreSQL, encrypted DB rows, stable separate read-only key, settings restoration without false verification, report preservation and explicit forget.'
 } finally {
     if ($started -and $project -match '^researchops-check-[a-f0-9]{32}$') { Compose @('down','--volumes','--remove-orphans') | Out-Host }
     foreach ($path in $canaryPaths) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }

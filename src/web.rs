@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Result;
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -28,6 +28,9 @@ struct AppState {
     db: PathBuf,
     provider: Arc<RwLock<Option<Provider>>>,
     jobs: Arc<Mutex<Jobs>>,
+    settings: Arc<tokio::sync::Mutex<crate::settings::service::SettingsService>>,
+    activity: crate::settings::api::Activity,
+    csrf: String,
 }
 
 #[derive(Default)]
@@ -39,6 +42,7 @@ struct Jobs {
 struct JobGuard {
     jobs: Arc<Mutex<Jobs>>,
     id: String,
+    _activity: crate::settings::api::ActivityLease,
 }
 impl Drop for JobGuard {
     fn drop(&mut self) {
@@ -85,7 +89,29 @@ pub async fn serve_container(db: PathBuf, port: u16) -> Result<()> {
 async fn serve_at(db: PathBuf, addr: SocketAddr) -> Result<()> {
     Engine::open(&db)?;
     let provider = Arc::new(RwLock::new(None));
-    let job_router = crate::job_research::api::router(&db, provider.clone())?;
+    let mut settings = crate::settings::service::SettingsService::new(&db);
+    let restored =
+        match tokio::time::timeout(std::time::Duration::from_secs(12), settings.restore()).await {
+            Ok(Ok(saved)) => saved,
+            _ => {
+                settings.note_failure();
+                None
+            }
+        };
+    if let Some(saved) = &restored {
+        *provider.write().await = saved.model.clone().map(Provider::new).transpose()?;
+    }
+    let settings = Arc::new(tokio::sync::Mutex::new(settings));
+    let activity = crate::settings::api::Activity::default();
+    let csrf = uuid::Uuid::new_v4().to_string();
+    let job_router = crate::job_research::api::router_with_settings(
+        &db,
+        provider.clone(),
+        settings.clone(),
+        activity.clone(),
+        csrf.clone(),
+        restored,
+    )?;
     let app = Router::new()
         .route(
             "/",
@@ -135,6 +161,9 @@ async fn serve_at(db: PathBuf, addr: SocketAddr) -> Result<()> {
             db,
             provider,
             jobs: Arc::new(Mutex::new(Jobs::default())),
+            settings,
+            activity,
+            csrf,
         })
         .merge(job_router);
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -206,6 +235,7 @@ async fn work(
 }
 
 fn reserve_job(state: &AppState, id: &str) -> Result<JobGuard, ApiError> {
+    let activity = state.activity.run().map_err(ApiError)?;
     let mut jobs = state.jobs.lock().expect("jobs lock");
     if !jobs.active.insert(id.into()) {
         return Err(ApiError(anyhow::anyhow!(
@@ -216,6 +246,7 @@ fn reserve_job(state: &AppState, id: &str) -> Result<JobGuard, ApiError> {
     Ok(JobGuard {
         jobs: state.jobs.clone(),
         id: id.into(),
+        _activity: activity,
     })
 }
 
@@ -231,17 +262,49 @@ async fn connection(State(state): State<AppState>) -> Json<Value> {
 
 async fn connect(
     State(state): State<AppState>,
-    Json(config): Json<ConnectionConfig>,
+    headers: HeaderMap,
+    Json(mut config): Json<ConnectionConfig>,
 ) -> Result<Json<Value>, ApiError> {
+    let _activity = state.activity.change().map_err(ApiError)?;
+    let mut settings = state.settings.lock().await;
+    if settings.enabled() {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
+    if config.api_key.is_empty() {
+        if let Some(current) = state.provider.read().await.as_ref() {
+            let old = current.saved_config();
+            if old.base_url.trim_end_matches('/') == config.base_url.trim().trim_end_matches('/') {
+                config.api_key = old.api_key;
+            }
+        }
+    }
     let provider = Provider::new(config).map_err(ApiError)?;
+    settings
+        .update_model(Some(provider.saved_config()))
+        .await
+        .map_err(|_| ApiError(anyhow::anyhow!("settings_save_failed")))?;
     let value = json!(provider.view());
     *state.provider.write().await = Some(provider);
     Ok(Json(value))
 }
 
-async fn disconnect(State(state): State<AppState>) -> Json<Value> {
+async fn disconnect(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let _activity = state.activity.change().map_err(ApiError)?;
+    let mut settings = state.settings.lock().await;
+    if settings.enabled() {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
+    settings
+        .update_model(None)
+        .await
+        .map_err(|_| ApiError(anyhow::anyhow!("settings_save_failed")))?;
     *state.provider.write().await = None;
-    Json(json!({"configured":false,"tested":false}))
+    Ok(Json(json!({"configured":false,"tested":false})))
 }
 
 async fn test_connection(
@@ -276,6 +339,7 @@ async fn start_agents(
     if !(1..=100).contains(&input.limit) {
         return Err(ApiError(anyhow::anyhow!("agent limit must be 1..100")));
     }
+    let guard = reserve_job(&state, &id)?;
     let provider = state
         .provider
         .read()
@@ -288,7 +352,6 @@ async fn start_agents(
             ))
         })?;
     agents::preflight(&state.db, &id).await.map_err(ApiError)?;
-    let guard = reserve_job(&state, &id)?;
     let run_id = id.clone();
     tokio::spawn(async move {
         let _guard = guard;

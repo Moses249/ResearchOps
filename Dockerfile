@@ -10,6 +10,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY web ./web
 COPY migrations ./migrations
+COPY supabase/migrations ./supabase/migrations
+COPY db/local ./db/local
 COPY examples/research.json ./examples/research.json
 RUN cargo build --locked --release
 
@@ -18,8 +20,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 researchops \
     && useradd --uid 10001 --gid researchops --no-create-home researchops \
-    && mkdir -p /var/lib/researchops \
-    && chown researchops:researchops /var/lib/researchops
+    && mkdir -p /var/lib/researchops /var/lib/researchops-key /var/lib/researchops-db-root /var/lib/researchops-db-app \
+    && chown researchops:researchops /var/lib/researchops /var/lib/researchops-key /var/lib/researchops-db-root /var/lib/researchops-db-app
 COPY --from=builder /build/target/release/researchops /usr/local/bin/researchops
 USER 10001:10001
 WORKDIR /var/lib/researchops

@@ -7,3 +7,6 @@
 *.db-wal
 /private/
 *.jobs.lock
+*.settings-bootstrap.enc
+*.settings.key
+*.workspace-*.enc

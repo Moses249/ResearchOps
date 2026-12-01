@@ -5,4 +5,5 @@ pub mod engine;
 pub mod execution;
 pub mod job_research;
 pub mod provider;
+pub mod settings;
 pub mod web;

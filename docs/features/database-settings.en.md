@@ -1,4 +1,4 @@
-> **phase:** design · owner @Moses249 · release unassigned
+> **phase:** implement · owner @Moses249 · release unassigned
 
 # Database selection and persistent connection settings
 
@@ -118,3 +118,5 @@ Requirements only. Backend selection and persistent connection settings have not
 2026-11-30: maintainer requested user-selectable backends with their own environment on Supabase. Approval of this Plan is recorded separately.
 
 2026-11-30: Plan 73434f8 approved by @Moses249 (계획대로 진행). Current user remains on Supabase. Design confirmation follows before implementation.
+
+2026-12-01: Design fbd4f41, ADR0001 and T1–T6 approved by @Moses249 (ㅇㅇ ㄱㄱ). Current user remains on Supabase. Implementation begins.

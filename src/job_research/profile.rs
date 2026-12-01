@@ -2,13 +2,17 @@ use super::types::{Country, Role};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseConfig {
     pub url: String,
     pub schema: String,
     #[serde(default)]
     pub root_certificate: Option<String>,
+    #[serde(default)]
+    pub backend: crate::settings::types::DatabaseBackend,
+    #[serde(default)]
+    pub workspace_id: Option<uuid::Uuid>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -106,7 +110,14 @@ impl JobProfile {
     }
     pub fn fingerprint(&self, config: &DatabaseConfig) -> Result<String> {
         let u = reqwest::Url::parse(&config.url)?;
-        Ok(crate::engine::hash(&serde_json::json!({"profile":self,"database":{"host":u.host_str(),"port":u.port_or_known_default(),"database":u.path(),"schema":config.schema}}).to_string()))
+        let mut value = serde_json::json!({"profile":self,"database":{"host":u.host_str(),"port":u.port_or_known_default(),"database":u.path(),"schema":config.schema}});
+        if config.workspace_id.is_some()
+            || config.backend != crate::settings::types::DatabaseBackend::Supabase
+        {
+            value["backend"] = serde_json::json!(config.backend);
+            value["workspace_id"] = serde_json::json!(config.workspace_id);
+        }
+        Ok(crate::engine::hash(&value.to_string()))
     }
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -142,7 +153,9 @@ impl JobProfile {
         self.contract.validate()?;
         self.template.validate()?;
         ensure!(
-            self.contract.version == "v2.0" && self.template.version == "report-template-v2",
+            (self.contract.version == "v2.0" && self.template.version == "report-template-v2")
+                || (self.contract.version == "local-job-v1"
+                    && self.template.version == "local-report-v1"),
             "unsupported policy mapping"
         );
         ensure!(

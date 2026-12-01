@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionConfig {
     pub base_url: String,
@@ -34,6 +34,9 @@ pub struct ConnectionView {
 }
 
 impl Provider {
+    pub(crate) fn saved_config(&self) -> ConnectionConfig {
+        self.config.clone()
+    }
     pub fn new(mut config: ConnectionConfig) -> Result<Self> {
         config.base_url = config.base_url.trim().trim_end_matches('/').to_string();
         let url = Url::parse(&config.base_url).context("invalid API base URL")?;

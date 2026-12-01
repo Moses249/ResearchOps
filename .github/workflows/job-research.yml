@@ -20,4 +20,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked --test job_postgres
+      - run: cargo test --locked --test job_postgres --test settings_postgres

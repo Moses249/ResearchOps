@@ -26,6 +26,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Initialize the encryption key without connecting to a database.
+    SettingsKeyInit,
+    /// Initialize separate credentials for the optional local Compose database.
+    LocalSecretsInit {
+        #[arg(long)]
+        root: PathBuf,
+        #[arg(long)]
+        app: PathBuf,
+        #[arg(long)]
+        pgdata: PathBuf,
+    },
     /// Inspect job research or execute through the connected local dashboard.
     Jobs {
         #[arg(long)]
@@ -122,6 +133,16 @@ enum BindingAction {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Commands::SettingsKeyInit) {
+        researchops::settings::service::SettingsService::initialize_key(&cli.db)?;
+        println!("Settings key ready");
+        return Ok(());
+    }
+    if let Commands::LocalSecretsInit { root, app, pgdata } = &cli.command {
+        researchops::settings::local::initialize_secrets(root, app, pgdata)?;
+        println!("Local database credentials ready");
+        return Ok(());
+    }
     if let Commands::Jobs { run, execute, port } = &cli.command {
         if *execute {
             let id = run
@@ -242,6 +263,7 @@ async fn main() -> Result<()> {
     }
     let mut engine = Engine::open(&cli.db)?;
     match cli.command {
+        Commands::SettingsKeyInit | Commands::LocalSecretsInit { .. } => unreachable!(),
         Commands::Contracts { action } => match action {
             ContractAction::Import { file } => {
                 let input = std::fs::read_to_string(file)?;

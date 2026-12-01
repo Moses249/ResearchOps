@@ -1,6 +1,6 @@
 # ADR 0001 — Persistent encrypted connection settings
 
-Status: proposed; confirmation is part of feature #10 Design checkpoint.
+Status: accepted for implementation, 2026-12-01; maintainer approved feature #10 Design fbd4f41 in chat. Current runtime remains unchanged until implementation/verification.
 
 Current connections live only in server memory. The maintainer requested Local/Supabase selection and restoration across restarts while keeping their active environment on Supabase. This changes the shared credential policy and workspace identity model, not just the Docker image.
 

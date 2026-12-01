@@ -1,4 +1,4 @@
-> **phase:** design · owner @Moses249 · release unassigned
+> **phase:** implement · owner @Moses249 · release unassigned
 
 # DB 선택과 연결 설정 영구 보관
 
@@ -118,3 +118,5 @@ Supabase 설정 schema 초기화는 공개 검토 가능한 migration SQL을 준
 2026-11-30: 유지보수자가 사용자 설정으로 양 DB를 지원하고 자신의 환경은 Supabase로 진행할 것을 요청했다. 이 Plan의 확인은 별도로 기록한다.
 
 2026-11-30: Plan 73434f8 approved by @Moses249 (계획대로 진행). Current user remains on Supabase. Design confirmation follows before implementation.
+
+2026-12-01: Design fbd4f41, ADR0001 and T1–T6 approved by @Moses249 (ㅇㅇ ㄱㄱ). Current user remains on Supabase. Implementation begins.

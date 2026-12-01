@@ -5,6 +5,10 @@ use super::{
     profile::{DatabaseConfig, JobProfile},
 };
 use crate::provider::Provider;
+use crate::settings::{
+    api::Activity,
+    service::{SavedConnections, SettingsService},
+};
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -26,12 +30,41 @@ struct Connections {
     search_key: Option<String>,
     gmail: Option<Arc<Mutex<super::delivery::Gmail>>>,
 }
+impl Connections {
+    async fn saved(&self, provider: &Arc<RwLock<Option<Provider>>>) -> SavedConnections {
+        SavedConnections {
+            profile: self.profile.clone(),
+            database: self.database.clone(),
+            search_key: self.search_key.clone(),
+            model: provider.read().await.as_ref().map(Provider::saved_config),
+            google: match &self.gmail {
+                Some(g) => Some(g.lock().await.saved()),
+                None => None,
+            },
+        }
+    }
+    fn restored(saved: SavedConnections) -> anyhow::Result<Self> {
+        Ok(Self {
+            profile: saved.profile,
+            database: saved.database,
+            search_key: saved.search_key,
+            gmail: saved
+                .google
+                .map(super::delivery::Gmail::restore)
+                .transpose()?
+                .map(|g| Arc::new(Mutex::new(g))),
+            archive: None,
+        })
+    }
+}
 #[derive(Clone)]
 struct JobState {
     journal: Journal,
     connections: Arc<RwLock<Connections>>,
     provider: Arc<RwLock<Option<Provider>>>,
     csrf: String,
+    settings: Arc<Mutex<SettingsService>>,
+    activity: Activity,
     _server_lock: Arc<std::fs::File>,
 }
 struct Error(StatusCode, &'static str);
@@ -53,6 +86,7 @@ async fn google_start(
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
     idle(&s)?;
     if input != json!({}) {
         return Err(Error(StatusCode::BAD_REQUEST, "unexpected_oauth_fields"));
@@ -97,12 +131,15 @@ async fn google_callback(
     State(s): State<JobState>,
     Query(input): Query<GoogleCallback>,
 ) -> Result<Response, Error> {
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
     if input.error.is_some() {
         return Ok(
             Html("<p>Google 연결이 취소되었습니다. / Google connection cancelled.</p>")
                 .into_response(),
         );
     }
+    let mut settings = s.settings.lock().await;
     let c = s.connections.read().await;
     let profile = c
         .profile
@@ -122,6 +159,15 @@ async fn google_callback(
         )
         .await
         .map_err(|_| Error(StatusCode::BAD_REQUEST, "google_authorization_failed"))?;
+    settings
+        .persist(&c.saved(&s.provider).await)
+        .await
+        .map_err(|_| {
+            Error(
+                StatusCode::BAD_REQUEST,
+                "google_connected_but_settings_save_failed",
+            )
+        })?;
     Ok(([(header::CACHE_CONTROL,"no-store"),(header::REFERRER_POLICY,"no-referrer")],Html("<p>Google 연결을 확인했습니다. ResearchOps로 돌아가세요. / Google connected. Return to ResearchOps.</p>")).into_response())
 }
 fn protect(headers: &HeaderMap, state: &JobState) -> Result<(), Error> {
@@ -151,6 +197,23 @@ fn protect(headers: &HeaderMap, state: &JobState) -> Result<(), Error> {
 }
 
 pub fn router(path: &FsPath, provider: Arc<RwLock<Option<Provider>>>) -> anyhow::Result<Router> {
+    router_with_settings(
+        path,
+        provider,
+        Arc::new(Mutex::new(SettingsService::new(path))),
+        Activity::default(),
+        Uuid::new_v4().to_string(),
+        None,
+    )
+}
+pub fn router_with_settings(
+    path: &FsPath,
+    provider: Arc<RwLock<Option<Provider>>>,
+    settings: Arc<Mutex<SettingsService>>,
+    activity: Activity,
+    csrf: String,
+    restored: Option<SavedConnections>,
+) -> anyhow::Result<Router> {
     let lock_path = path.with_extension("jobs.lock");
     let server_lock = std::fs::File::options()
         .read(true)
@@ -165,12 +228,41 @@ pub fn router(path: &FsPath, provider: Arc<RwLock<Option<Provider>>>) -> anyhow:
     journal.recover()?;
     let state = JobState {
         journal,
-        connections: Default::default(),
+        connections: Arc::new(RwLock::new(
+            restored
+                .map(Connections::restored)
+                .transpose()?
+                .unwrap_or_default(),
+        )),
         provider,
-        csrf: Uuid::new_v4().to_string(),
+        csrf,
+        settings,
+        activity,
         _server_lock: Arc::new(server_lock),
     };
     Ok(Router::new()
+        .route(
+            "/api/settings/storage",
+            get(storage_status).put(storage_save),
+        )
+        .route("/api/settings/storage/initialize", post(storage_initialize))
+        .route(
+            "/api/settings/storage/schema",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    crate::settings::postgres::INITIALIZE_SQL,
+                )
+            }),
+        )
+        .route(
+            "/api/settings/storage/local/initialize",
+            post(local_initialize),
+        )
+        .route("/api/settings/storage/restore", post(storage_restore))
+        .route("/api/settings/storage/select", post(storage_select))
+        .route("/api/settings/storage/connect", post(storage_connect))
+        .route("/api/settings/storage/forget", post(storage_forget))
         .route(
             "/jobs",
             get(|| async { Html(include_str!("../../web/job-research.html")) }),
@@ -233,6 +325,262 @@ async fn connections(State(s): State<JobState>) -> Json<Value> {
         json!({"csrf":s.csrf,"profile":c.profile.is_some(),"database":{"configured":c.database.is_some(),"tested":c.archive.is_some()},"search":{"configured":c.search_key.is_some()},"model":{"configured":model.is_some(),"tested":model.as_ref().is_some_and(|p|p.tested)},"mail":{"configured":c.gmail.is_some(),"tested":mail_connected},"operations_enabled":c.profile.as_ref().is_some_and(|p|p.allow_operations)}),
     )
 }
+async fn storage_status(State(s): State<JobState>) -> Json<Value> {
+    let settings = s.settings.lock().await;
+    let mut status = settings.status();
+    let c = s.connections.read().await;
+    status["selected_backend"] = json!(c.database.as_ref().map(|d| d.backend).unwrap_or_default());
+    status["selected_workspace"] = json!(c.database.as_ref().and_then(|d| d.workspace_id));
+    status["targets"] = json!(settings
+        .targets()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.identity)
+        .collect::<Vec<_>>());
+    Json(status)
+}
+async fn local_initialize(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(mut config): Json<DatabaseConfig>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    if s.journal.has_uncertain().map_err(storage)? {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "resolve_uncertain_work_before_switch",
+        ));
+    }
+    if config.backend != crate::settings::types::DatabaseBackend::Local {
+        return Err(Error(StatusCode::BAD_REQUEST, "local_backend_required"));
+    }
+    if config.url.is_empty() {
+        let path = std::env::var_os("RESEARCHOPS_LOCAL_URL_FILE").ok_or(Error(
+            StatusCode::BAD_REQUEST,
+            "start_local_compose_profile_or_enter_local_url",
+        ))?;
+        config.url = std::fs::read_to_string(path)
+            .map_err(|_| Error(StatusCode::BAD_REQUEST, "local_database_secret_unavailable"))?
+            .trim()
+            .into();
+    }
+    let mut settings = s.settings.lock().await;
+    let mut c = s.connections.write().await;
+    let source = c
+        .profile
+        .as_ref()
+        .ok_or(Error(StatusCode::BAD_REQUEST, "private_profile_missing"))?;
+    let profile = crate::settings::local::initialize(&config, source)
+        .await
+        .map_err(|_| {
+            Error(
+                StatusCode::BAD_REQUEST,
+                "local_initialization_failed_active_database_preserved",
+            )
+        })?;
+    let archive = Archive::connect(&config, profile.clone())
+        .await
+        .map_err(storage)?;
+    archive.preflight().await.map_err(storage)?;
+    let mut next = c.clone();
+    next.profile = Some(profile);
+    next.database = Some(config);
+    next.archive = Some(archive);
+    next.gmail = None;
+    let saved = next.saved(&s.provider).await;
+    settings.initialize(&saved).await.map_err(storage)?;
+    settings.save(&saved).await.map_err(storage)?;
+    *c = next;
+    Ok(Json(settings.status()))
+}
+async fn storage_initialize(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    if input != json!({}) {
+        return Err(Error(StatusCode::BAD_REQUEST, "unexpected_storage_fields"));
+    }
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    let settings = s.settings.lock().await;
+    let saved = s.connections.read().await.saved(&s.provider).await;
+    settings
+        .initialize(&saved)
+        .await
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "settings_initialization_failed"))?;
+    Ok(Json(json!({"initialized":true,"saved":false})))
+}
+async fn storage_save(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    if input != json!({}) {
+        return Err(Error(StatusCode::BAD_REQUEST, "unexpected_storage_fields"));
+    }
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    if s.journal.has_uncertain().map_err(storage)? {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "resolve_uncertain_work_before_switch",
+        ));
+    }
+    let mut settings = s.settings.lock().await;
+    let saved = s.connections.read().await.saved(&s.provider).await;
+    settings.save(&saved).await.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "settings_save_failed_previous_connection_preserved",
+        )
+    })?;
+    Ok(Json(settings.status()))
+}
+async fn storage_restore(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    if input != json!({}) {
+        return Err(Error(StatusCode::BAD_REQUEST, "unexpected_storage_fields"));
+    }
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    let mut settings = s.settings.lock().await;
+    let saved = settings
+        .restore_checked(|saved| {
+            s.journal.ensure_reconnect(
+                saved
+                    .profile
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("profile missing"))?,
+                saved
+                    .database
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("database missing"))?,
+            )
+        })
+        .await
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "settings_restore_failed"))?
+        .ok_or(Error(StatusCode::BAD_REQUEST, "saved_settings_missing"))?;
+    let provider = saved
+        .model
+        .clone()
+        .map(Provider::new)
+        .transpose()
+        .map_err(storage)?;
+    let restored = Connections::restored(saved).map_err(storage)?;
+    *s.connections.write().await = restored;
+    *s.provider.write().await = provider;
+    Ok(Json(settings.status()))
+}
+async fn storage_select(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(identity): Json<crate::settings::types::Identity>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    let mut settings = s.settings.lock().await;
+    let saved = settings
+        .select_checked(&identity, |saved| {
+            s.journal.ensure_reconnect(
+                saved
+                    .profile
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("profile missing"))?,
+                saved
+                    .database
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("database missing"))?,
+            )
+        })
+        .await
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "settings_restore_failed"))?;
+    let provider = saved
+        .model
+        .clone()
+        .map(Provider::new)
+        .transpose()
+        .map_err(storage)?;
+    let c = Connections::restored(saved).map_err(storage)?;
+    *s.connections.write().await = c;
+    *s.provider.write().await = provider;
+    Ok(Json(settings.status()))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StorageConnection {
+    profile: JobProfile,
+    database: DatabaseConfig,
+    initialize_settings: bool,
+}
+async fn storage_connect(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(mut input): Json<StorageConnection>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    if input.database.workspace_id.is_none() {
+        input.database.workspace_id = Some(Uuid::new_v4());
+    }
+    s.journal
+        .ensure_reconnect(&input.profile, &input.database)
+        .map_err(|_| Error(StatusCode::CONFLICT, "resolve_uncertain_work_before_switch"))?;
+    let mut settings = s.settings.lock().await;
+    let mut c = s.connections.write().await;
+    let archive = Archive::connect(&input.database, input.profile.clone())
+        .await
+        .map_err(storage)?;
+    archive.preflight().await.map_err(storage)?;
+    let mut next = c.clone();
+    next.profile = Some(input.profile);
+    next.database = Some(input.database);
+    next.archive = Some(archive);
+    next.gmail = None;
+    let saved = next.saved(&s.provider).await;
+    if input.initialize_settings {
+        settings.initialize(&saved).await.map_err(storage)?;
+    }
+    settings.save(&saved).await.map_err(storage)?;
+    *c = next;
+    Ok(Json(settings.status()))
+}
+async fn storage_forget(
+    State(s): State<JobState>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    protect(&headers, &s)?;
+    if input != json!({}) {
+        return Err(Error(StatusCode::BAD_REQUEST, "unexpected_storage_fields"));
+    }
+    let _activity = s.activity.change().map_err(storage)?;
+    idle(&s)?;
+    if s.journal.has_uncertain().map_err(storage)? {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "resolve_uncertain_work_before_switch",
+        ));
+    }
+    let mut settings = s.settings.lock().await;
+    settings
+        .forget()
+        .await
+        .map_err(|_| Error(StatusCode::BAD_REQUEST, "settings_forget_failed"))?;
+    *s.connections.write().await = Connections::default();
+    *s.provider.write().await = None;
+    Ok(Json(settings.status()))
+}
 async fn connection(
     State(s): State<JobState>,
     Path(kind): Path<String>,
@@ -256,29 +604,88 @@ async fn connect(
     Json(value): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
     idle(&s)?;
+    let mut settings = s.settings.lock().await;
     let mut c = s.connections.write().await;
     idle(&s)?;
+    let mut next = c.clone();
     match kind.as_str() {
         "mail" => {
-            let config: super::delivery::GoogleConfig = serde_json::from_value(value)
+            let mut config: super::delivery::GoogleConfig = serde_json::from_value(value)
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_google_config"))?;
+            let preserve = config.client_secret.is_empty() && c.gmail.is_some();
+            if config.client_secret.is_empty() {
+                if let Some(gmail) = &c.gmail {
+                    let old = gmail.lock().await.saved();
+                    if old.config.client_id == config.client_id {
+                        config.client_secret = old.config.client_secret;
+                    }
+                }
+            }
             let gmail = super::delivery::Gmail::new(config).map_err(storage)?;
-            c.gmail = Some(Arc::new(Mutex::new(gmail)));
+            let same_client = if let Some(old) = &c.gmail {
+                old.lock().await.saved().config.client_id == gmail.saved().config.client_id
+            } else {
+                false
+            };
+            next.gmail = if preserve && same_client {
+                c.gmail.clone()
+            } else {
+                Some(Arc::new(Mutex::new(gmail)))
+            };
         }
         "profile" => {
             let p: JobProfile = serde_json::from_value(value)
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_private_profile"))?;
             p.validate().map_err(storage)?;
-            c.profile = Some(p);
-            c.archive = None;
-            c.gmail = None;
+            next.profile = Some(p);
+            next.archive = None;
+            next.gmail = None;
         }
         "database" => {
-            let config: DatabaseConfig = serde_json::from_value(value)
+            let mut config: DatabaseConfig = serde_json::from_value(value)
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_database_config"))?;
-            c.database = Some(config);
-            c.archive = None;
+            if config.url.is_empty() {
+                config.url = c
+                    .database
+                    .as_ref()
+                    .filter(|old| old.backend == config.backend)
+                    .map(|old| old.url.clone())
+                    .unwrap_or_default();
+            }
+            if config.workspace_id.is_none() {
+                config.workspace_id = c
+                    .database
+                    .as_ref()
+                    .filter(|old| {
+                        old.backend == config.backend
+                            && old.schema == config.schema
+                            && old.url == config.url
+                    })
+                    .and_then(|old| old.workspace_id)
+                    .or_else(|| Some(Uuid::new_v4()));
+            }
+            if let Some(profile) = &c.profile {
+                crate::settings::postgres::connect_options(&config, &profile.project_ref)
+                    .map_err(storage)?;
+                s.journal.ensure_reconnect(profile, &config).map_err(|_| {
+                    Error(StatusCode::CONFLICT, "resolve_uncertain_work_before_switch")
+                })?;
+                if c.archive.is_some() {
+                    let candidate = Archive::connect(&config, profile.clone())
+                        .await
+                        .map_err(storage)?;
+                    candidate.preflight().await.map_err(storage)?;
+                }
+            } else if s.journal.has_uncertain().map_err(storage)? {
+                return Err(Error(
+                    StatusCode::CONFLICT,
+                    "resolve_uncertain_work_before_switch",
+                ));
+            }
+            next.database = Some(config);
+            next.archive = None;
         }
         "search" => {
             #[derive(Deserialize)]
@@ -288,14 +695,23 @@ async fn connect(
             }
             let input: Input = serde_json::from_value(value)
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid_search_config"))?;
-            if input.key.is_empty() || input.key.len() > 4096 || input.key.contains(['\r', '\n']) {
+            if input.key.len() > 4096 || input.key.contains(['\r', '\n']) {
                 return Err(Error(StatusCode::BAD_REQUEST, "invalid_search_key"));
             }
-            c.search_key = Some(input.key);
+            if !input.key.is_empty() {
+                next.search_key = Some(input.key);
+            }
         }
         _ => return Err(Error(StatusCode::BAD_REQUEST, "unknown_connection")),
     }
-    Ok(Json(json!({"configured":true,"tested":false})))
+    settings
+        .persist(&next.saved(&s.provider).await)
+        .await
+        .map_err(storage)?;
+    *c = next;
+    Ok(Json(
+        json!({"configured":true,"tested":false,"persisted":settings.enabled()}),
+    ))
 }
 async fn disconnect(
     State(s): State<JobState>,
@@ -303,23 +719,37 @@ async fn disconnect(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
+    let _activity = s.activity.change().map_err(storage)?;
     idle(&s)?;
+    let mut settings = s.settings.lock().await;
     let mut c = s.connections.write().await;
     idle(&s)?;
+    if settings.enabled() && matches!(kind.as_str(), "profile" | "database") {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "forget_storage_before_removing_identity",
+        ));
+    }
+    let mut next = c.clone();
     match kind.as_str() {
-        "mail" => c.gmail = None,
+        "mail" => next.gmail = None,
         "profile" => {
-            c.profile = None;
-            c.archive = None;
-            c.gmail = None;
+            next.profile = None;
+            next.archive = None;
+            next.gmail = None;
         }
         "database" => {
-            c.database = None;
-            c.archive = None;
+            next.database = None;
+            next.archive = None;
         }
-        "search" => c.search_key = None,
+        "search" => next.search_key = None,
         _ => return Err(Error(StatusCode::BAD_REQUEST, "unknown_connection")),
     }
+    settings
+        .persist(&next.saved(&s.provider).await)
+        .await
+        .map_err(storage)?;
+    *c = next;
     Ok(Json(json!({"configured":false})))
 }
 async fn test_connection(
@@ -409,6 +839,22 @@ async fn improve(
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
     let parent = s.journal.detail(&id).map_err(storage)?;
+    let _activity = s.activity.run().map_err(storage)?;
+    let c = s.connections.read().await;
+    let archive = c.archive.as_ref().ok_or(Error(
+        StatusCode::BAD_REQUEST,
+        "database_connection_missing",
+    ))?;
+    let role: super::types::Role =
+        serde_json::from_value(parent["role"].clone()).map_err(|e| storage(e.into()))?;
+    let fingerprint = super::postgres::effective_fingerprint(&archive.fingerprint, role);
+    if !s
+        .journal
+        .matches_profile(&id, &fingerprint)
+        .map_err(storage)?
+    {
+        return Err(Error(StatusCode::CONFLICT, "report_profile_changed"));
+    }
     let artifact = s.journal.artifact(&input.artifact_id).map_err(storage)?;
     if artifact["run_id"] != id
         || !artifact["gates"]["missing"]
@@ -446,6 +892,9 @@ async fn improve(
             .bind_preparation(next["id"].as_str().unwrap_or_default(), remote, date)
             .map_err(storage)?;
     }
+    s.journal
+        .bind_profile(next["id"].as_str().unwrap_or_default(), &fingerprint)
+        .map_err(storage)?;
     Ok(Json(next))
 }
 async fn execute(
@@ -455,6 +904,7 @@ async fn execute(
     Json(input): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), Error> {
     protect(&headers, &s)?;
+    let activity = s.activity.run().map_err(storage)?;
     if input != json!({}) {
         return Err(Error(
             StatusCode::BAD_REQUEST,
@@ -497,6 +947,7 @@ async fn execute(
     let provider = s.provider.read().await.clone();
     let response = json!({"session_id":session,"run_id":id,"status":"accepted"});
     tokio::spawn(async move {
+        let _activity = activity;
         if coordinator::execute(
             s.journal.clone(),
             id.clone(),
@@ -599,6 +1050,7 @@ async fn deliver(
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     protect(&headers, &s)?;
+    let _activity = s.activity.run().map_err(storage)?;
     idle(&s)?;
     if input != json!({}) {
         return Err(Error(StatusCode::BAD_REQUEST, "unexpected_delivery_fields"));
@@ -633,13 +1085,24 @@ async fn deliver(
         .scope(budget, async {
             super::delivery::deliver(archive, &s.journal, &mut *gmail.lock().await, &id).await
         })
+        .await;
+    s.settings
+        .lock()
+        .await
+        .persist(&c.saved(&s.provider).await)
         .await
         .map_err(|_| {
             Error(
                 StatusCode::BAD_REQUEST,
-                "delivery_gate_failed_or_unconfirmed",
+                "delivery_state_recorded_but_settings_save_failed",
             )
         })?;
+    let result = result.map_err(|_| {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "delivery_gate_failed_or_unconfirmed",
+        )
+    })?;
     Ok(Json(result))
 }
 async fn report(State(s): State<JobState>, Path(id): Path<String>) -> Result<Response, Error> {

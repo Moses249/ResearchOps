@@ -8,5 +8,13 @@
 !web/**
 !migrations/
 !migrations/**
+!supabase/
+!supabase/migrations/
+!supabase/migrations/*.sql
+!db/
+!db/local/
+!db/local/*.sql
+!db/local/*.json
+!db/local/*.sh
 !examples/
 !examples/research.json

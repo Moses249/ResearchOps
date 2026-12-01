@@ -11,11 +11,18 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoogleConfig {
     pub client_id: String,
     pub client_secret: String,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedGoogle {
+    pub config: GoogleConfig,
+    pub refresh_token: String,
+    pub account: Option<String>,
 }
 struct Pending {
     state: String,
@@ -38,6 +45,33 @@ pub struct Gmail {
     api_base: String,
 }
 impl Gmail {
+    pub(crate) fn saved(&self) -> SavedGoogle {
+        SavedGoogle {
+            config: self.config.clone(),
+            refresh_token: self
+                .token
+                .as_ref()
+                .map(|t| t.refresh.clone())
+                .unwrap_or_default(),
+            account: self.account.clone(),
+        }
+    }
+    pub(crate) fn restore(saved: SavedGoogle) -> Result<Self> {
+        ensure!(
+            saved.refresh_token.len() <= 10000,
+            "invalid saved OAuth token"
+        );
+        let mut gmail = Self::new(saved.config)?;
+        if !saved.refresh_token.is_empty() {
+            gmail.token = Some(Token {
+                access: String::new(),
+                refresh: saved.refresh_token,
+                expires: Instant::now(),
+            });
+            gmail.account = saved.account;
+        }
+        Ok(gmail)
+    }
     pub fn new(config: GoogleConfig) -> Result<Self> {
         ensure!(
             !config.client_id.trim().is_empty()
@@ -60,7 +94,7 @@ impl Gmail {
         })
     }
     pub fn connected(&self) -> bool {
-        self.token.is_some()
+        self.token.as_ref().is_some_and(|t| !t.access.is_empty()) && self.account.is_some()
     }
     #[cfg(debug_assertions)]
     pub fn from_fixture(base: &str, account: &str) -> Result<Self> {
@@ -197,7 +231,11 @@ impl Gmail {
             .as_str()
             .context("refresh failed")?
             .to_string();
-        let refresh = t.refresh.clone();
+        let refresh = value["refresh_token"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&t.refresh)
+            .to_string();
         self.token = Some(Token {
             access: access.clone(),
             refresh,

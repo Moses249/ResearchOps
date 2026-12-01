@@ -134,6 +134,31 @@ impl Journal {
             |r| r.get(0),
         )?)
     }
+    pub fn has_uncertain(&self) -> Result<bool> {
+        Ok(self.connection()?.query_row("SELECT EXISTS(SELECT 1 FROM job_delivery_intents WHERE status IN ('sending','sent_unconfirmed')) OR EXISTS(SELECT 1 FROM job_events p WHERE p.kind='readback_pending' AND NOT EXISTS(SELECT 1 FROM job_events r WHERE r.kind IN ('readback_verified','readback_aborted') AND json_extract(r.payload,'$.proof_id')=p.id))",[],|r|r.get(0))?)
+    }
+    pub fn ensure_reconnect(
+        &self,
+        profile: &super::profile::JobProfile,
+        database: &super::profile::DatabaseConfig,
+    ) -> Result<()> {
+        let db = self.connection()?;
+        let mut query=db.prepare("SELECT r.role,(SELECT json_extract(b.payload,'$.fingerprint') FROM job_events b WHERE b.run_id=r.id AND b.kind='profile_binding' ORDER BY b.id LIMIT 1) FROM job_runs r WHERE r.id IN (SELECT a.run_id FROM job_delivery_intents d JOIN job_artifacts a ON a.id=d.artifact_id WHERE d.status IN ('sending','sent_unconfirmed') UNION SELECT p.run_id FROM job_events p WHERE p.kind='readback_pending' AND NOT EXISTS(SELECT 1 FROM job_events v WHERE v.kind IN ('readback_verified','readback_aborted') AND json_extract(v.payload,'$.proof_id')=p.id))")?;
+        let rows = query.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
+        for row in rows {
+            let (role, binding) = row?;
+            let role = serde_json::from_value(json!(role))?;
+            let fingerprint =
+                super::postgres::effective_fingerprint(&profile.fingerprint(database)?, role);
+            ensure!(
+                binding.as_deref() == Some(&fingerprint),
+                "resolve uncertain work in its original workspace before switching"
+            );
+        }
+        Ok(())
+    }
     pub fn bind_profile(&self, run: &str, fingerprint: &str) -> Result<()> {
         self.detail(run)?;
         let mut db = self.connection()?;
