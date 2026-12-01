@@ -87,7 +87,7 @@ Include backend/workspace in fingerprints and archive proof groups. Reject switc
 | `src/settings/{mod,types,crypto,keys,bootstrap,postgres,service,api}.rs` | Backend/workspace/envelopes, key storage, save/restore/forget and redacted API |
 | `src/{lib,main,web,provider}.rs` | Registration, key/local-init CLI, model saves and startup restore |
 | `src/job_research/{api,profile,postgres,journal,delivery}.rs` | Backend connection/preflight, workspace fencing and OAuth persistence |
-| `web/{job-research.html,job-research.js,i18n.js}` | Bilingual backend/persistence/error/forget UI |
+| `web/{job-research.html,job-research.js,i18n.js,app.js}` | Bilingual backend/persistence/error/forget UI |
 | `migrations/`, `supabase/migrations/`, `db/local/` | Additive journal metadata and versioned settings/local initialization; generate Supabase files through CLI |
 | `Cargo.toml`, `Cargo.lock` | Verified crypto/OS key store dependencies |
 | `Dockerfile`, `compose.yaml`, `.dockerignore`, `scripts/check-docker.ps1` | Separate key/init resources, optional local DB, context isolation and checks |

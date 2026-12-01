@@ -87,7 +87,7 @@ Supabase 설정 schema 초기화는 공개 검토 가능한 migration SQL을 준
 | `src/settings/{mod,types,crypto,keys,bootstrap,postgres,service,api}.rs` | backend/workspace/envelope·키 보관·저장/복원/잊기·redacted API |
 | `src/{lib,main,web,provider}.rs` | 서비스 등록, key-init/local-init CLI, 모델 설정 저장·부팅 복원 |
 | `src/job_research/{api,profile,postgres,journal,delivery}.rs` | backend 연결·preflight·workspace fencing·OAuth 비밀 저장 연동 |
-| `web/{job-research.html,job-research.js,i18n.js}` | DB 선택/저장 상태/잊기/오류의 한·영 UI |
+| `web/{job-research.html,job-research.js,i18n.js,app.js}` | DB 선택/저장 상태/잊기/오류의 한·영 UI |
 | `migrations/`, `supabase/migrations/`, `db/local/` | additive journal metadata 및 버전된 설정/local archive 초기화; Supabase 파일은 CLI로 생성 |
 | `Cargo.toml`, `Cargo.lock` | 검증한 crypto/OS key store 의존성 |
 | `Dockerfile`, `compose.yaml`, `.dockerignore`, `scripts/check-docker.ps1` | 분리 key volume/init, optional local DB, 비밀 제외 및 검사 |

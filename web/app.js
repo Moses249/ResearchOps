@@ -16,6 +16,11 @@ async function api(url, body, method = 'POST') {
   const options = body === undefined ? {} : {
     method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   };
+  if (body !== undefined && url.startsWith('/api/connection')) {
+    const authorization = await fetch('/api/job-research/connections');
+    if (!authorization.ok) throw Error('Could not refresh the connection authorization. Reload the page.');
+    options.headers['X-ResearchOps-CSRF'] = (await authorization.json()).csrf;
+  }
   const response = await fetch(url, options);
   const text = await response.text();
   let value;
