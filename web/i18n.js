@@ -243,3 +243,25 @@ window.jobMessages={
     "connection-tested": "Verified"
   }
 };
+Object.assign(window.jobMessages.ko, {
+  'model-unsaved':'변경한 설정을 먼저 저장하세요. 아직 검증하지 않았습니다.',
+  'model-provider':'모델 연결 방식','api-provider':'API 키','codex-provider':'Codex 계정',
+  'model-url':'연결 주소','bridge-code':'로컬 연결 코드 (API 키 아님)',
+  'codex-note':'PC에서 scripts/codex-bridge.ps1을 실행하세요. Codex 로그인은 PC에 유지됩니다. 포함 한도 95%부터 중단하며 유료 API로 전환하지 않습니다. 계정의 동시 사용·과금 설정 때문에 요청별 비용 0원을 보장할 수는 없습니다. Brave 검색은 별도입니다.',
+  'codex_bridge_auth_failed':'로컬 Codex 연결 코드를 확인하세요. 연결 스크립트를 다시 실행할 수 있습니다.',
+  'codex_limit_or_busy':'Codex 한도에 도달했거나 다른 호출이 진행 중입니다. 이력은 보존됩니다.',
+  'codex_login_or_allowance_required':'Codex 로그인·포함 한도·모델 상태를 확인하세요. 유료 API로 전환하지 않았습니다.',
+  'codex_timeout':'Codex 응답 시간이 초과됐습니다. 이력에서 재개하세요.',
+  'codex_request_failed':'Codex 호출을 완료하지 못했습니다. 로컬 연결 상태를 확인하세요.'
+});
+Object.assign(window.jobMessages.en, {
+  'model-unsaved':'Save these changes first. This draft has not been verified.',
+  'model-provider':'Model connection','api-provider':'API key','codex-provider':'Codex account',
+  'model-url':'Connection address','bridge-code':'Local connection code (not an API key)',
+  'codex-note':'Run scripts/codex-bridge.ps1 on your PC. Codex keeps its login on the host. Requests stop at 95% included usage, with no paid API fallback. Concurrent account usage and billing settings prevent a per-request zero-cost guarantee. Brave search stays separate.',
+  'codex_bridge_auth_failed':'Check the local Codex connection code, or rerun the connection script.',
+  'codex_limit_or_busy':'Codex is at its limit or another request is running. History is preserved.',
+  'codex_login_or_allowance_required':'Check Codex sign-in, included allowance and model access. No paid API fallback occurred.',
+  'codex_timeout':'Codex timed out. Resume from the saved history.',
+  'codex_request_failed':'The Codex request did not complete. Check the local connection.'
+});

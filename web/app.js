@@ -251,6 +251,7 @@ $('open-settings').onclick = async () => {
     const connection = await api('/api/connection');
     connectionStatus(connection);
     if (connection.configured) {
+      $('provider-kind').value = connection.provider || 'api';
       $('base-url').value = connection.base_url;
       $('researcher-model').value = connection.researcher_model;
       $('verifier-model').value = connection.verifier_model;
@@ -266,6 +267,7 @@ $('connection-form').onsubmit = async event => {
   $('save-connection').disabled = true;
   try {
     const connection = await api('/api/connection', {
+      provider: $('provider-kind').value,
       base_url: $('base-url').value, researcher_model: $('researcher-model').value,
       verifier_model: $('verifier-model').value, api_key: $('api-key').value
     });

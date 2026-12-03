@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod checkpoints;
+pub mod codex;
 pub mod contracts;
 pub mod engine;
 pub mod execution;

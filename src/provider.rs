@@ -8,11 +8,21 @@ use uuid::Uuid;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionConfig {
+    #[serde(default)]
+    pub provider: ModelProvider,
     pub base_url: String,
     pub researcher_model: String,
     pub verifier_model: String,
     #[serde(default)]
     pub api_key: String,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProvider {
+    #[default]
+    Api,
+    Codex,
 }
 
 #[derive(Clone)]
@@ -25,6 +35,7 @@ pub struct Provider {
 
 #[derive(Serialize)]
 pub struct ConnectionView {
+    pub provider: ModelProvider,
     pub configured: bool,
     pub tested: bool,
     pub base_url: String,
@@ -34,6 +45,9 @@ pub struct ConnectionView {
 }
 
 impl Provider {
+    pub fn is_codex(&self) -> bool {
+        self.config.provider == ModelProvider::Codex
+    }
     pub(crate) fn saved_config(&self) -> ConnectionConfig {
         self.config.clone()
     }
@@ -43,7 +57,14 @@ impl Provider {
         let local = url
             .host_str()
             .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1");
-        if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        let codex_host = config.provider == ModelProvider::Codex
+            && (local || url.host_str() == Some("host.docker.internal"))
+            && url.port_or_known_default() == Some(8791)
+            && url.path() == "/v1";
+        if config.provider == ModelProvider::Codex && !codex_host {
+            bail!("Codex requires the local ResearchOps bridge on port 8791/v1");
+        }
+        if url.scheme() != "https" && !(url.scheme() == "http" && (local || codex_host)) {
             bail!("use HTTPS, or HTTP on localhost for a local model");
         }
         if !url.username().is_empty()
@@ -64,6 +85,9 @@ impl Provider {
         if config.api_key.len() > 4096 || config.api_key.contains(['\r', '\n']) {
             bail!("invalid API key");
         }
+        if config.provider == ModelProvider::Codex && !(64..=128).contains(&config.api_key.len()) {
+            bail!("Codex requires the local bridge connection code; run scripts/codex-bridge.ps1");
+        }
         let client = Client::builder()
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
@@ -80,6 +104,7 @@ impl Provider {
 
     pub fn view(&self) -> ConnectionView {
         ConnectionView {
+            provider: self.config.provider,
             configured: true,
             tested: self.tested,
             base_url: self.config.base_url.clone(),
@@ -129,6 +154,19 @@ impl Provider {
             .await
             .map_err(|_| anyhow::anyhow!("provider request failed or timed out"))?;
         if !response.status().is_success() {
+            if self.config.provider == ModelProvider::Codex {
+                let status = response.status().as_u16();
+                bail!(
+                    "{}",
+                    match status {
+                        401 => "codex_bridge_auth_failed",
+                        429 => "codex_limit_or_busy",
+                        503 => "codex_login_or_allowance_required",
+                        504 => "codex_timeout",
+                        _ => "codex_request_failed",
+                    }
+                );
+            }
             bail!("provider returned HTTP {}", response.status().as_u16());
         }
         let mut bytes = Vec::new();
@@ -180,6 +218,7 @@ mod tests {
     use super::*;
     fn config(base: &str) -> ConnectionConfig {
         ConnectionConfig {
+            provider: ModelProvider::Api,
             base_url: base.into(),
             researcher_model: "research".into(),
             verifier_model: "verify".into(),

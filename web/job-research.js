@@ -25,8 +25,25 @@
     document.documentElement.lang=locale;
     document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.dataset.i18n));
     $('locale').textContent=locale==='ko'?'EN':'한국어';
-    $('connection-hint').textContent=config.database?.tested?'':t('needs-setup'); renderStorage(); primary();
+    $('connection-hint').textContent=config.database?.tested?'':t('needs-setup'); modelFields(); renderStorage(); primary();
   }
+  const modelDrafts={};
+  let modelDirty=false;
+  $('model-form').oninput=()=>{modelDirty=true;modelFields();};
+  function modelFields() {
+    const codex=$('model-provider').value==='codex';
+    $('codex-note').hidden=!codex;
+    $('model-key-label').textContent=codex?t('bridge-code'):'API key';
+    $('model-state').textContent=modelDirty?t('model-unsaved'):config.model?.tested?t('connection-tested'):config.model?.configured?t('configured'):t('missing');
+    $('model-test').disabled=modelDirty||!config.model?.configured;
+  }
+  $('model-provider').onchange=()=>{
+    modelDirty=true;
+    const kind=$('model-provider').value, old=kind==='codex'?'api':'codex';
+    modelDrafts[old]={url:$('model-url').value,r:$('research-model').value,v:$('verify-model').value};
+    const draft=modelDrafts[kind]||(kind==='codex'?{url:'http://host.docker.internal:8791/v1',r:'gpt-6-luna',v:'gpt-6-luna'}:{url:'https://api.openai.com/v1',r:'',v:''});
+    $('model-url').value=draft.url;$('research-model').value=draft.r;$('verify-model').value=draft.v;$('model-key').value='';modelFields();
+  };
   async function refreshConfig() {
     config=await api('/api/job-research/connections'); csrf=config.csrf;
     storageConfig=await api('/api/settings/storage');
@@ -150,8 +167,8 @@
     $('db-url').value='';
   };
   $('search-form').onsubmit=async event=>{ event.preventDefault(); await save('/api/job-research/connections/search',{key:$('search-key').value}); $('search-key').value=''; };
-  $('model-form').onsubmit=async event=>{ event.preventDefault(); try { await api('/api/connection',{base_url:$('model-url').value,researcher_model:$('research-model').value,verifier_model:$('verify-model').value,api_key:$('model-key').value}); await refreshConfig(); } catch(e) { fail(e,'settings-error'); } $('model-key').value=''; };
+  $('model-form').onsubmit=async event=>{ event.preventDefault(); try { await api('/api/connection',{provider:$('model-provider').value,base_url:$('model-url').value,researcher_model:$('research-model').value,verifier_model:$('verify-model').value,api_key:$('model-key').value}); modelDirty=false;await refreshConfig(); } catch(e) { fail(e,'settings-error'); } $('model-key').value=''; };
   $('mail-form').onsubmit=async event=>{ event.preventDefault(); if(await save('/api/job-research/connections/mail',{client_id:$('google-client').value,client_secret:$('google-secret').value})) { try { const result=await api('/api/job-research/oauth/google/start',{}); $('google-auth').href=result.authorization_url; $('google-auth').hidden=false; } catch(e) { fail(e,'settings-error'); } } $('google-secret').value=''; };
   window.addEventListener('focus',()=>{refreshConfig().catch(()=>{});});
-  (async()=>{ try { await refreshConfig(); const runs=await loadRuns(); if(runs[0])await showRun(runs[0].id); primary(); } catch(e) { fail(e); } })();
+  (async()=>{ try { await refreshConfig(); const model=await api('/api/connection');if(model.configured){$('model-provider').value=model.provider||'api';$('model-url').value=model.base_url;$('research-model').value=model.researcher_model;$('verify-model').value=model.verifier_model;modelFields();} const runs=await loadRuns(); if(runs[0])await showRun(runs[0].id); primary(); } catch(e) { fail(e); } })();
 })();

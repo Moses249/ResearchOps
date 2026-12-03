@@ -245,6 +245,7 @@ async fn model_auth_failure_remains_infrastructure_and_can_recover_after_reconne
     });
     let connection = || {
         Provider::new(ConnectionConfig {
+            provider: Default::default(),
             base_url: url.clone(),
             researcher_model: "fixture".into(),
             verifier_model: "fixture".into(),

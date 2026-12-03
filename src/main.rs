@@ -26,6 +26,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Connect a host ChatGPT-authenticated Codex CLI to the local dashboard.
+    CodexBridge {
+        #[arg(long)]
+        executable: PathBuf,
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long)]
+        workspace: PathBuf,
+    },
     /// Initialize the encryption key without connecting to a database.
     SettingsKeyInit,
     /// Initialize separate credentials for the optional local Compose database.
@@ -133,6 +142,19 @@ enum BindingAction {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Commands::CodexBridge {
+        executable,
+        token_file,
+        workspace,
+    } = &cli.command
+    {
+        return researchops::codex::serve(
+            executable.clone(),
+            token_file.clone(),
+            workspace.clone(),
+        )
+        .await;
+    }
     if matches!(cli.command, Commands::SettingsKeyInit) {
         researchops::settings::service::SettingsService::initialize_key(&cli.db)?;
         println!("Settings key ready");
@@ -234,6 +256,7 @@ async fn main() -> Result<()> {
                     std::env::var("RESEARCHOPS_VERIFIER_MODEL"),
                 ) {
                     let mut configured = Provider::new(ConnectionConfig {
+                        provider: Default::default(),
                         base_url,
                         researcher_model,
                         verifier_model,
@@ -263,7 +286,9 @@ async fn main() -> Result<()> {
     }
     let mut engine = Engine::open(&cli.db)?;
     match cli.command {
-        Commands::SettingsKeyInit | Commands::LocalSecretsInit { .. } => unreachable!(),
+        Commands::CodexBridge { .. }
+        | Commands::SettingsKeyInit
+        | Commands::LocalSecretsInit { .. } => unreachable!(),
         Commands::Contracts { action } => match action {
             ContractAction::Import { file } => {
                 let input = std::fs::read_to_string(file)?;
