@@ -40,6 +40,9 @@ pub fn connect_options(config: &DatabaseConfig, project: &str) -> Result<PgConne
             options = options.ssl_mode(PgSslMode::VerifyFull);
             if let Some(cert) = &config.root_certificate {
                 options = options.ssl_root_cert(cert);
+            } else {
+                options = options
+                    .ssl_root_cert_from_pem(include_bytes!("supabase-root-2021.crt").to_vec());
             }
         }
         DatabaseBackend::Local => {

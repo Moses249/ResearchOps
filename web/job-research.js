@@ -3,13 +3,15 @@
   'use strict';
   const $ = id => document.getElementById(id);
   let locale='ko', csrf='', selected=null, timer=null, config={}, storageConfig={}, current=null, reports=[], opened=null, pendingProfile=null, localWorkspaceId=null;
+  let dbBusy=false, dbFeedback={phase:'idle'};
   const t = key => window.jobMessages[locale][key] || window.jobMessages[locale]['generic-error'];
   function el(tag,text,cls) { const e=document.createElement(tag); if(text!==undefined)e.textContent=text; if(cls)e.className=cls; return e; }
   function settings() { $('db-backend').value=storageConfig.selected_backend||'supabase';$('connection-dialog').showModal(); $('close-settings').focus(); }
   function configured() { if(!config.profile || !config.database?.tested) { settings(); return false; } return true; }
   function fail(e,target='error') { $(target).textContent=t(e.message); }
-  async function api(path,body,method='POST') {
+  async function api(path,body,method='POST',signal) {
     const options=body===undefined?{}:{method,headers:{'Content-Type':'application/json','X-ResearchOps-CSRF':csrf},body:JSON.stringify(body)};
+    if(signal)options.signal=signal;
     const response=await fetch(path,options); let value;
     try { value=await response.json(); } catch { throw Error('generic-error'); }
     if(!response.ok)throw Error(value.code||'generic-error'); return value;
@@ -25,8 +27,24 @@
     document.documentElement.lang=locale;
     document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.dataset.i18n));
     $('locale').textContent=locale==='ko'?'EN':'한국어';
-    $('connection-hint').textContent=config.database?.tested?'':t('needs-setup'); modelFields(); renderStorage(); primary();
+    $('connection-hint').textContent=config.database?.tested?'':t('needs-setup'); modelFields(); renderDbFeedback(); renderStorage(); primary();
   }
+  function renderDbFeedback() {
+    const phase=dbFeedback.phase;
+    const feedback=$('db-feedback');
+    feedback.dataset.state=phase==='error'||phase==='timeout'?'error':phase==='success'?'success':phase;
+    feedback.setAttribute('role',phase==='error'||phase==='timeout'?'alert':'status');
+    if(phase==='error')feedback.textContent=t('db-test-failed')+' '+t(dbFeedback.code)+' '+t('db-retry-note');
+    else feedback.textContent=t(phase==='checking'?'db-test-checking':phase==='success'?'db-test-success':phase==='timeout'?'db-test-timeout':phase==='changed'?'db-test-changed':config.database?.tested?'db-test-verified':config.database?.configured?'db-test-unverified':'db-test-empty');
+    $('db-submit').textContent=t(dbBusy?'db-test-busy':'save-test');
+    $('db-form').setAttribute('aria-busy',String(dbBusy));
+    renderCapabilities();
+  }
+  function renderCapabilities() {
+    const dbState={checking:'db-test-busy',error:'db-last-failed',timeout:'db-outcome-unknown',changed:'db-draft-unverified'}[dbFeedback.phase];
+    $('capabilities').textContent=['database','search','model','mail'].map(k=>t(k)+': '+t(k==='database'&&dbState?dbState:config[k]?.tested?'connection-tested':config[k]?.configured?'configured':'missing')).join(' · ')+' · '+t(config.operations_enabled?'operational':'read-only');
+  }
+  $('db-form').oninput=()=>{if(!dbBusy){dbFeedback={phase:'changed'};renderDbFeedback();}};
   const modelDrafts={};
   let modelDirty=false;
   $('model-form').oninput=()=>{modelDirty=true;modelFields();};
@@ -44,10 +62,9 @@
     const draft=modelDrafts[kind]||(kind==='codex'?{url:'http://host.docker.internal:8791/v1',r:'gpt-6-luna',v:'gpt-6-luna'}:{url:'https://api.openai.com/v1',r:'',v:''});
     $('model-url').value=draft.url;$('research-model').value=draft.r;$('verify-model').value=draft.v;$('model-key').value='';modelFields();
   };
-  async function refreshConfig() {
-    config=await api('/api/job-research/connections'); csrf=config.csrf;
-    storageConfig=await api('/api/settings/storage');
-    $('capabilities').textContent=['database','search','model','mail'].map(k=>t(k)+': '+t(config[k]?.tested?'connection-tested':config[k]?.configured?'configured':'missing')).join(' · ')+' · '+t(config.operations_enabled?'operational':'read-only');
+  async function refreshConfig(signal) {
+    config=await api('/api/job-research/connections',undefined,'GET',signal); csrf=config.csrf;
+    storageConfig=await api('/api/settings/storage',undefined,'GET',signal);
     translate();
   }
   async function loadRuns() {
@@ -116,7 +133,7 @@
     $('settings-error').textContent='';
     try { await api(path,body,'PUT'); await refreshConfig(); $('message').textContent=t('saved'); return true; } catch(e) { fail(e,'settings-error'); return false; }
   }
-  $('settings').onclick=settings; $('close-settings').onclick=()=>{ $('connection-dialog').close(); $('settings').focus(); };
+  $('settings').onclick=settings; $('close-settings').onclick=()=>{ $('db-url').value='';$('connection-dialog').close(); $('settings').focus(); };
   $('new-run').onclick=startNew;
   $('role').onchange=()=>{ clearTimeout(timer); selected=null; current=null; reports=[]; opened=null; $('current').hidden=true; $('reader').hidden=true; primary(); };
   $('locale').onclick=async()=>{ locale=locale==='ko'?'en':'ko'; translate(); try { await refreshConfig(); await loadRuns(); if(selected)await showRun(selected); if(opened)readerStatus(); } catch(e) { fail(e); } };
@@ -145,26 +162,33 @@
   $('model-test').onclick=async()=>{try{await api('/api/connection/test',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('mail-test').onclick=async()=>{try{await api('/api/job-research/connections/mail/test',{});await refreshConfig();}catch(e){fail(e,'settings-error');}};
   $('db-form').onsubmit=async event=>{
-    event.preventDefault();$('settings-error').textContent='';
+    event.preventDefault();if(dbBusy)return;$('settings-error').textContent='';
     const backend=$('db-backend').value;
     const body={backend,url:$('db-url').value,schema:$('db-schema').value,root_certificate:$('db-cert').value||null};
     if(backend===storageConfig.selected_backend&&storageConfig.selected_workspace)body.workspace_id=storageConfig.selected_workspace;
+    dbBusy=true;dbFeedback={phase:'checking'};
+    $('db-form').querySelectorAll('input,select,button').forEach(control=>control.disabled=true);
+    renderDbFeedback();
+    const controller=new AbortController(), deadline=setTimeout(()=>controller.abort(),45000);
+    const request=(path,payload,method)=>api(path,payload,method,controller.signal);
     try {
       if(backend==='local'){
         body.workspace_id=localWorkspaceId||(localWorkspaceId=crypto.randomUUID());
         if(pendingProfile)body.profile=pendingProfile;
-        await api('/api/settings/storage/local/initialize',body);
+        await request('/api/settings/storage/local/initialize',body);
         localWorkspaceId=null;pendingProfile=null;
       }else if(pendingProfile){
-        await api('/api/settings/storage/connect',{profile:pendingProfile,database:body,initialize_settings:true});pendingProfile=null;
+        await request('/api/settings/storage/connect',{profile:pendingProfile,database:body,initialize_settings:true});pendingProfile=null;
       }else{
-        await api('/api/job-research/connections/database',body,'PUT');
-        await api('/api/job-research/connections/database/test',{});
+        await request('/api/job-research/connections/database',body,'PUT');
+        await request('/api/job-research/connections/database/test',{});
       }
-      await refreshConfig();
+      await refreshConfig(controller.signal);
+      if(!config.database?.tested)throw Error('database_verification_unconfirmed');
+      dbFeedback={phase:'success'};$('db-url').value='';
       if(!storageConfig.saved && config.database?.tested)$('storage-panel').open=true;
-    }catch(e){fail(e,'settings-error');}
-    $('db-url').value='';
+    }catch(e){dbFeedback=e.name==='AbortError'?{phase:'timeout'}:{phase:'error',code:e.message};}
+    finally{clearTimeout(deadline);dbBusy=false;$('db-form').querySelectorAll('input,select,button').forEach(control=>control.disabled=false);renderDbFeedback();}
   };
   $('search-form').onsubmit=async event=>{ event.preventDefault(); await save('/api/job-research/connections/search',{key:$('search-key').value}); $('search-key').value=''; };
   $('model-form').onsubmit=async event=>{ event.preventDefault(); try { await api('/api/connection',{provider:$('model-provider').value,base_url:$('model-url').value,researcher_model:$('research-model').value,verifier_model:$('verify-model').value,api_key:$('model-key').value}); modelDirty=false;await refreshConfig(); } catch(e) { fail(e,'settings-error'); } $('model-key').value=''; };

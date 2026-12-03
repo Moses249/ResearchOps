@@ -10,6 +10,23 @@ use researchops::{
 };
 use uuid::Uuid;
 
+#[test]
+fn bundled_supabase_ca_matches_the_vendor_root_fingerprint() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha2::{Digest, Sha256};
+    let pem = include_str!("../src/settings/supabase-root-2021.crt");
+    assert!(!pem.contains("PRIVATE KEY"));
+    let encoded = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect::<String>();
+    let der = STANDARD.decode(encoded).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(der)),
+        "807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa"
+    );
+}
+
 fn identity() -> Identity {
     Identity {
         backend: DatabaseBackend::Supabase,
