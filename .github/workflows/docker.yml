@@ -1,0 +1,12 @@
+name: Docker runtime
+on:
+  push:
+  pull_request:
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify isolated Docker runtime
+        shell: pwsh
+        run: ./scripts/check-docker.ps1

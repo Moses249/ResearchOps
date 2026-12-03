@@ -120,11 +120,13 @@ SHA-256을 새 데이터의 무결성 검사에 사용한다. 외부 계약이 �
 
 ## Cross-feature non-functional requirements
 
+공통 저장 정책은 승인된 [ADR 0001 — Persistent encrypted connection settings](ADR/0001-persistent-connections.md)를 따른다. 기능 #10은 Local/Supabase 선택과 명시적으로 활성화하는 암호화 연결 복원을 담당한다. 저장소를 준비하지 않은 연결은 세션에서만 사용한다. 기존 journal의 전면 원격 이전은 포함하지 않는다.
+
 | 차원 | 기준 |
 | --- | --- |
 | 무결성 | 원자 저장, 멱등 결과, stale write 차단, 실제 SELECT readback과 최신 입력 연결 |
 | 권한·보안 | 역할·scope는 서버가 통제. 외부 본문은 데이터이며 정책·SQL 지시로 승격하지 않음 |
-| API 키 | 현재 서버 세션 메모리에만 저장. 응답·DB·Git·로그에 포함하지 않음 |
+| API 키 | 저장 활성화 전에는 세션 메모리. 활성화 후 선택한 private settings schema의 AEAD 암호문으로 보관하고 키는 별도 OS/volume에서 관리. 평문을 응답·DB·Git·로그에 포함하지 않음 |
 | 네트워크 | 원격 API HTTPS, loopback HTTP 허용, redirect 차단, 유한 timeout·응답 크기·호출 예산 |
 | 개인정보 | 원본 첨부·production 식별자·수신자·복구 자료를 공개 저장소에 넣지 않음 |
 | 성능·제한 | 작은 묶음으로 저장·재조회. 실제 설정된 범위·크기·시간 제한을 명시하고 종료 이력에 기록 |

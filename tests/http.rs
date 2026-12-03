@@ -7,6 +7,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[tokio::test]
+async fn native_server_rejects_non_loopback_before_creating_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("must-not-exist.db");
+    let result = researchops::web::serve(db.clone(), "0.0.0.0:0".parse().unwrap()).await;
+    assert!(result.unwrap_err().to_string().contains("loopback"));
+    assert!(!db.exists());
+}
+
 struct Server {
     child: Child,
     port: u16,
@@ -217,6 +226,42 @@ fn job_api_preserves_partial_runs_and_protects_session_connections() {
                     .unwrap()
                     .contains("FOLLOW THE EVIDENCE.")
         );
+    });
+}
+
+#[test]
+fn legacy_supabase_reconnection_preserves_original_scope_for_omitted_and_null_ids() {
+    use researchops::job_research::{
+        journal::Journal,
+        postgres::effective_fingerprint,
+        profile::{DatabaseConfig, JobProfile},
+        types::Role,
+    };
+    let server = Server::start();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let client=reqwest::Client::builder().timeout(Duration::from_secs(10)).build().unwrap();
+        let base=format!("http://127.0.0.1:{}",server.port);
+        let state:Value=client.get(format!("{base}/api/job-research/connections")).send().await.unwrap().json().await.unwrap();let csrf=state["csrf"].as_str().unwrap();
+        let mut profile:JobProfile=serde_json::from_str(include_str!("../docs/integrations/job-profile.example.json")).unwrap();profile.project_ref="xxxxxxxxxxxxxxxxxxxx".into();
+        assert!(client.put(format!("{base}/api/job-research/connections/profile")).header("X-ResearchOps-CSRF",csrf).json(&profile).send().await.unwrap().status().is_success());
+        let journal=Journal::open(&server._dir.path().join("http.db")).unwrap();let run=journal.create("kr_daily","2026-12-01").unwrap();let id=run["id"].as_str().unwrap();
+        let mut input=json!({"backend":"supabase","url":"postgres://user:fixture-only@db.xxxxxxxxxxxxxxxxxxxx.supabase.co/postgres","schema":"private_jobs"});
+        let config:DatabaseConfig=serde_json::from_value(input.clone()).unwrap();let fingerprint=effective_fingerprint(&profile.fingerprint(&config).unwrap(),Role::KrDaily);journal.bind_profile(id,&fingerprint).unwrap();
+        let proof=journal.begin_readback(id,"session","legacy-proof-group",&json!({}),&json!({"pending":true})).unwrap();
+        for null in [false,true] {
+            if null {input["workspace_id"]=Value::Null;input["url"]=json!("postgres://user:repaired-fixture@db.xxxxxxxxxxxxxxxxxxxx.supabase.co/postgres");}
+            let response=client.put(format!("{base}/api/job-research/connections/database")).header("X-ResearchOps-CSRF",csrf).json(&input).send().await.unwrap();assert_eq!(response.status(),200);
+            let storage:Value=client.get(format!("{base}/api/settings/storage")).send().await.unwrap().json().await.unwrap();assert!(storage["selected_workspace"].is_null());
+        }
+        let initialized=client.post(format!("{base}/api/settings/storage/initialize")).header("X-ResearchOps-CSRF",csrf).json(&json!({})).send().await.unwrap();assert_eq!(initialized.status(),409);
+        let mut switched=input.clone();switched["workspace_id"]=json!(uuid::Uuid::new_v4());
+        assert_eq!(client.put(format!("{base}/api/job-research/connections/database")).header("X-ResearchOps-CSRF",csrf).json(&switched).send().await.unwrap().status(),409);
+        let mut changed=profile.clone();changed.version="changed".into();
+        assert_eq!(client.put(format!("{base}/api/job-research/connections/profile")).header("X-ResearchOps-CSRF",csrf).json(&changed).send().await.unwrap().status(),409);
+        switched=input.clone();switched["schema"]=json!("different_schema");
+        assert_eq!(client.put(format!("{base}/api/job-research/connections/database")).header("X-ResearchOps-CSRF",csrf).json(&switched).send().await.unwrap().status(),409);
+        journal.abort_readback(proof,"transaction_rolled_back").unwrap();
+        assert!(journal.matches_profile(id,&fingerprint).unwrap());
     });
 }
 

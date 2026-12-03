@@ -1,0 +1,22 @@
+{
+  "section_order":["1","2","6","6-A","7","3","3-A","3-B","4","5","5-A","8"],
+  "frame":"<!doctype html><html lang=\"ko\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><style>body{font:16px/1.7 system-ui;color:#24332f;max-width:900px;margin:32px auto;padding:16px}table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border-bottom:1px solid #ddd;padding:12px;text-align:left;overflow-wrap:anywhere}a{color:#17654b}h2{margin-top:40px}</style><main>{{CONTENT}}</main></html>",
+  "h1":"<h1>{{TITLE}}</h1>",
+  "h2":"<h2>{{HEADING}}</h2>",
+  "h3":"<h3>{{COUNTRY_FLAG}} {{CHART_TITLE}}</h3>",
+  "paragraph":"<p>{{CONTENT}}</p>",
+  "normal_table":"<table>{{ROWS}}</table>",
+  "normal_td":"<td>{{CONTENT}}</td>",
+  "sources":"<p>{{LINKS_JOINED_WITH_MIDDLE_DOT}}</p>",
+  "chart_axis":"<p>{{AXIS}}</p>",
+  "chart_table":"<table>{{ROWS}}</table>",
+  "chart_row":"<tr><td>{{MONTH}}</td><td><div style=\"background:{{COUNTRY_COLOR}};width:{{PCT}}%\">{{VALUE}}</div></td></tr>",
+  "chart_colors":{"KR":"#2563eb","CA":"#dc2626"},
+  "card":"<table data-top=\"{{ESCAPED_MANIFEST_JSON}}\"><tr><th>{{RANK_COMPANY_TITLE}}</th></tr><tr><td>{{REGION_WORK_TYPE_SCORE_GRADE_RECOMMENDATION}}</td></tr><tr><td>{{TECH_REQUIREMENTS_SALARY_IF_KNOWN}}</td></tr><tr><td>{{FIT_AND_BARRIERS}}</td></tr><tr><td>{{LINKEDIN_DISPLAY_AND_DATE}}</td></tr><tr><td>{{OFFICIAL_AND_LINKEDIN_LINKS}}</td></tr></table>",
+  "extra_table":"<table>{{ROWS}}</table>",
+  "extra_th":"<th style=\"width:{{WIDTH}}%;white-space:{{WRAP}}\">{{TEXT}}</th>",
+  "extra_td":"<td style=\"width:{{WIDTH}}%;white-space:{{WRAP}}\">{{CONTENT}}</td>",
+  "extra_wrap":"normal",
+  "extra_link_wrap":"normal",
+  "extra_link":"<a href=\"{{URL}}\" rel=\"noreferrer\">공고 / Posting</a>"
+}

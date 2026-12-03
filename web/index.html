@@ -40,6 +40,7 @@ select{width:100%;padding:10px;border:1px solid #cbd5d8;border-radius:7px;backgr
 <dialog id="connection-dialog" aria-labelledby="connection-title">
 <div class="panel-head"><h2 id="connection-title">API connection</h2><button class="text-btn" id="close-settings" aria-label="Close API connection">Close</button></div>
 <form class="panel-body" id="connection-form">
+<label class="field"><span>Model provider</span><select id="provider-kind"><option value="api">API key</option><option value="codex">Codex account · local bridge</option></select></label><small>Codex: run scripts/codex-bridge.ps1 on the host. Use its local connection code, not an OpenAI API key. Included allowance is limited; Brave search stays separate.</small>
 <p class="intro" style="margin-top:0">Connect an OpenAI-compatible Chat Completions API. Use separate model names for research and verification, or the same model in independent conversations.</p>
 <label class="field"><span>API base URL</span><input id="base-url" type="url" required value="https://api.openai.com/v1" placeholder="https://your-provider.example/v1"></label>
 <label class="field"><span>Researcher model</span><input id="researcher-model" required placeholder="Your provider's model ID" maxlength="200"></label>

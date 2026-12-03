@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Result;
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -28,6 +28,9 @@ struct AppState {
     db: PathBuf,
     provider: Arc<RwLock<Option<Provider>>>,
     jobs: Arc<Mutex<Jobs>>,
+    settings: Arc<tokio::sync::Mutex<crate::settings::service::SettingsService>>,
+    activity: crate::settings::api::Activity,
+    csrf: String,
 }
 
 #[derive(Default)]
@@ -39,6 +42,7 @@ struct Jobs {
 struct JobGuard {
     jobs: Arc<Mutex<Jobs>>,
     id: String,
+    _activity: crate::settings::api::ActivityLease,
 }
 impl Drop for JobGuard {
     fn drop(&mut self) {
@@ -51,9 +55,22 @@ impl Drop for JobGuard {
 struct ApiError(anyhow::Error);
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let message = self.0.to_string();
+        let code = if matches!(
+            message.as_str(),
+            "codex_bridge_auth_failed"
+                | "codex_limit_or_busy"
+                | "codex_login_or_allowance_required"
+                | "codex_timeout"
+                | "codex_request_failed"
+        ) {
+            message.as_str()
+        } else {
+            "request_failed"
+        };
         (
             StatusCode::BAD_REQUEST,
-            Json(json!({"error": self.0.to_string(),"code":"request_failed","message":self.0.to_string(),"retryable":false,"stage":"request"})),
+            Json(json!({"error": message,"code":code,"message":message,"retryable":false,"stage":"request"})),
         )
             .into_response()
     }
@@ -74,9 +91,41 @@ async fn db_call<T: Send + 'static>(
 
 pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
     anyhow::ensure!(addr.ip().is_loopback(), "MVP server must bind to loopback");
+    serve_at(db, addr).await
+}
+
+/// Explicit Docker mode; the Compose host port must remain loopback-only.
+pub async fn serve_container(db: PathBuf, port: u16) -> Result<()> {
+    serve_at(db, SocketAddr::from(([0, 0, 0, 0], port))).await
+}
+
+async fn serve_at(db: PathBuf, addr: SocketAddr) -> Result<()> {
     Engine::open(&db)?;
     let provider = Arc::new(RwLock::new(None));
-    let job_router = crate::job_research::api::router(&db, provider.clone())?;
+    let mut settings = crate::settings::service::SettingsService::new(&db);
+    let restored =
+        match tokio::time::timeout(std::time::Duration::from_secs(12), settings.restore()).await {
+            Ok(Ok(saved)) => saved,
+            _ => {
+                settings.note_failure();
+                None
+            }
+        };
+    if let Some(saved) = &restored {
+        *provider.write().await = saved.model.clone().map(Provider::new).transpose()?;
+    }
+    let settings = Arc::new(tokio::sync::Mutex::new(settings));
+    let activity = crate::settings::api::Activity::default();
+    let csrf = uuid::Uuid::new_v4().to_string();
+    let codex_boundary = (provider.clone(), csrf.clone());
+    let job_router = crate::job_research::api::router_with_settings(
+        &db,
+        provider.clone(),
+        settings.clone(),
+        activity.clone(),
+        csrf.clone(),
+        restored,
+    )?;
     let app = Router::new()
         .route(
             "/",
@@ -126,17 +175,42 @@ pub async fn serve(db: PathBuf, addr: SocketAddr) -> Result<()> {
             db,
             provider,
             jobs: Arc::new(Mutex::new(Jobs::default())),
+            settings,
+            activity,
+            csrf,
         })
-        .merge(job_router);
+        .merge(job_router)
+        .layer(axum::middleware::from_fn_with_state(
+            codex_boundary,
+            protect_codex,
+        ));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("ResearchOps → http://{}", listener.local_addr()?);
-    println!("Local-only MVP. Ctrl+C to stop; saved runs remain in SQLite.");
+    println!("Ctrl+C to stop; saved runs remain in SQLite.");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
     Ok(())
+}
+
+async fn protect_codex(
+    State((provider, csrf)): State<(Arc<RwLock<Option<Provider>>>, String)>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let codex = provider
+        .read()
+        .await
+        .as_ref()
+        .is_some_and(Provider::is_codex);
+    if codex && request.method() != axum::http::Method::GET {
+        if let Err(code) = crate::settings::api::protect(request.headers(), &csrf) {
+            return ApiError(anyhow::anyhow!(code)).into_response();
+        }
+    }
+    next.run(request).await
 }
 
 async fn list(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -197,6 +271,7 @@ async fn work(
 }
 
 fn reserve_job(state: &AppState, id: &str) -> Result<JobGuard, ApiError> {
+    let activity = state.activity.run().map_err(ApiError)?;
     let mut jobs = state.jobs.lock().expect("jobs lock");
     if !jobs.active.insert(id.into()) {
         return Err(ApiError(anyhow::anyhow!(
@@ -207,6 +282,7 @@ fn reserve_job(state: &AppState, id: &str) -> Result<JobGuard, ApiError> {
     Ok(JobGuard {
         jobs: state.jobs.clone(),
         id: id.into(),
+        _activity: activity,
     })
 }
 
@@ -222,29 +298,74 @@ async fn connection(State(state): State<AppState>) -> Json<Value> {
 
 async fn connect(
     State(state): State<AppState>,
-    Json(config): Json<ConnectionConfig>,
+    headers: HeaderMap,
+    Json(mut config): Json<ConnectionConfig>,
 ) -> Result<Json<Value>, ApiError> {
+    let _activity = state.activity.change().map_err(ApiError)?;
+    let mut settings = state.settings.lock().await;
+    if settings.enabled() || config.provider == crate::provider::ModelProvider::Codex {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
+    if config.api_key.is_empty() {
+        if let Some(current) = state.provider.read().await.as_ref() {
+            let old = current.saved_config();
+            if old.provider == config.provider
+                && old.base_url.trim_end_matches('/')
+                    == config.base_url.trim().trim_end_matches('/')
+            {
+                config.api_key = old.api_key;
+            }
+        }
+    }
     let provider = Provider::new(config).map_err(ApiError)?;
+    settings
+        .update_model(Some(provider.saved_config()))
+        .await
+        .map_err(|_| ApiError(anyhow::anyhow!("settings_save_failed")))?;
     let value = json!(provider.view());
     *state.provider.write().await = Some(provider);
     Ok(Json(value))
 }
 
-async fn disconnect(State(state): State<AppState>) -> Json<Value> {
+async fn disconnect(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let _activity = state.activity.change().map_err(ApiError)?;
+    let mut settings = state.settings.lock().await;
+    if settings.enabled() {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
+    settings
+        .update_model(None)
+        .await
+        .map_err(|_| ApiError(anyhow::anyhow!("settings_save_failed")))?;
     *state.provider.write().await = None;
-    Json(json!({"configured":false,"tested":false}))
+    Ok(Json(json!({"configured":false,"tested":false})))
 }
 
 async fn test_connection(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(_): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
+    let _activity = state.activity.run().map_err(ApiError)?;
+    if state.settings.lock().await.enabled() {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
     let provider = state
         .provider
         .read()
         .await
         .clone()
         .ok_or_else(|| ApiError(anyhow::anyhow!("configure an API connection first")))?;
+    if provider.is_codex() {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
     provider.test().await.map_err(ApiError)?;
     let mut connection = state.provider.write().await;
     let current = connection
@@ -262,11 +383,13 @@ async fn test_connection(
 async fn start_agents(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(input): Json<WorkInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     if !(1..=100).contains(&input.limit) {
         return Err(ApiError(anyhow::anyhow!("agent limit must be 1..100")));
     }
+    let guard = reserve_job(&state, &id)?;
     let provider = state
         .provider
         .read()
@@ -278,8 +401,11 @@ async fn start_agents(
                 "save and test an API connection before starting agents"
             ))
         })?;
+    if provider.is_codex() {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
     agents::preflight(&state.db, &id).await.map_err(ApiError)?;
-    let guard = reserve_job(&state, &id)?;
     let run_id = id.clone();
     tokio::spawn(async move {
         let _guard = guard;
@@ -358,6 +484,7 @@ struct ExecuteInput {
 async fn start_execution(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(input): Json<ExecuteInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let run = id.clone();
@@ -368,6 +495,10 @@ async fn start_execution(
     .await?;
     let guard = reserve_job(&state, &id)?;
     let provider = state.provider.read().await.clone();
+    if provider.as_ref().is_some_and(Provider::is_codex) {
+        crate::settings::api::protect(&headers, &state.csrf)
+            .map_err(|code| ApiError(anyhow::anyhow!(code)))?;
+    }
     let run = id.clone();
     tokio::spawn(async move {
         let _guard = guard;

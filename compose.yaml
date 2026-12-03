@@ -1,0 +1,94 @@
+services:
+  key-init:
+    build:
+      context: .
+      target: runtime
+    command: ["--db", "/var/lib/researchops/researchops.db", "settings-key-init"]
+    environment:
+      RESEARCHOPS_KEY_FILE: /var/lib/researchops-key/master.key
+    volumes:
+      - researchops-data:/var/lib/researchops:ro
+      - researchops-key:/var/lib/researchops-key
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+  app:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - researchops-data:/var/lib/researchops
+      - researchops-key:/var/lib/researchops-key:ro
+      - local-app-secret:/var/lib/researchops-db-app:ro
+    environment:
+      RESEARCHOPS_KEY_FILE: /var/lib/researchops-key/master.key
+      RESEARCHOPS_CONTAINER: "1"
+      RESEARCHOPS_LOCAL_DB_HOST: local-db
+      RESEARCHOPS_LOCAL_URL_FILE: /var/lib/researchops-db-app/url
+    depends_on:
+      key-init:
+        condition: service_completed_successfully
+      local-db:
+        condition: service_healthy
+        required: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8790/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 6
+  local-secrets-init:
+    profiles: [local]
+    build:
+      context: .
+      target: runtime
+    command: ["local-secrets-init", "--root", "/var/lib/researchops-db-root", "--app", "/var/lib/researchops-db-app", "--pgdata", "/pgdata"]
+    volumes:
+      - local-root-secret:/var/lib/researchops-db-root
+      - local-app-secret:/var/lib/researchops-db-app
+      - local-db-data:/pgdata:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+  local-db:
+    profiles: [local]
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/researchops-root/password
+      POSTGRES_DB: researchops
+    volumes:
+      - local-db-data:/var/lib/postgresql/data
+      - local-root-secret:/run/researchops-root:ro
+      - local-app-secret:/run/researchops-app:ro
+      - ./db/local/init-role.sh:/docker-entrypoint-initdb.d/10-researchops.sh:ro
+    depends_on:
+      local-secrets-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d researchops"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  researchops-data:
+  researchops-key:
+  local-db-data:
+  local-root-secret:
+  local-app-secret:

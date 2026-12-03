@@ -94,6 +94,7 @@ async fn setup(
         .with_state(state.clone());
     let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let provider = Provider::new(ConnectionConfig {
+        provider: Default::default(),
         base_url: format!("http://127.0.0.1:{port}/v1"),
         researcher_model: "researcher-model".into(),
         verifier_model: "verifier-model".into(),
