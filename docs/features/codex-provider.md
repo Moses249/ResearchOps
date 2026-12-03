@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Codex 계정으로 모델 연결
 
@@ -34,6 +34,12 @@ Rust `codex-bridge`는 `127.0.0.1:8791`에만 bind한다. Windows 스크립트�
 
 ## Verification
 
-최종 검증 후 실제 결과를 기록한다. 합성 시험도 포함 사용량을 소비한다. 운영 DB·보고서·메일 완료는 별도 어댑터 관측이 필요하다.
+2026-12-03, 구현 커밋 `2b47f4b`: AC-1~AC-7 독립 read-only QA PASS. 전체 Rust 테스트 94개 통과, 기존 비공개 템플릿 검사 1개 제외 유지. fmt/clippy/naming 통과. QA가 최신 라이브러리 검사 7개·fmt·naming·인증/Host/Origin 음성 검사·JavaScript 문법 3개·한영 번역 키 61개를 독립 실행했다.
+
+Native Windows와 Docker Desktop에서 Researcher/Verifier의 실제 합성 JSON 호출 및 검증 상태 재조회가 성공했다. 도구 실행을 유도한 합성 자료에서도 도구 이벤트/파일 변경 없이 JSON 응답을 관측했다. 정상 브리지 재사용·유휴 graceful restart 실검사와 busy 종료/재진입 차단·출력 상한 단위 검사가 통과했다. QA는 실호출·종료 로그를 검토하고 Docker의 `provider=codex,tested=true`를 독립 재조회했다. 전체 테스트와 실모델 호출을 QA가 중복 실행했다고 주장하지 않는다.
+
+재현: `scripts/dev.ps1 test`, `scripts/dev.ps1 clippy`, `scripts/dev.ps1 fmt`, `scripts/check-conventions.ps1`, 별도 앱에서 `scripts/check-codex.ps1 -TestModels`. 로컬 증거는 Git 제외 `.tools/codex-{tests,clippy,native-smoke,docker-smoke,adversarial,lifecycle}.log`에 있다. 실제 합성 시험도 포함 사용량을 소비한다.
+
+배포 한계: 기존 `localhost:8790`의 DB 연결은 입력됨·미검증·미저장 상태여서 재시작하지 않았다. 검증용 새 Docker 앱은 `localhost:8897`에서 별도 볼륨으로 실행했다. 운영 Supabase·실제 리서치 보고서·메일 완료는 증명하지 않는다. CLI 버전별 호환성과 기본 버킷 관측 범위를 유지하며 요청별 비용 0원은 보장하지 않는다. PR은 `dev` 대상이며 병합·릴리스를 수행하지 않았다.
 
 [Official App Server](https://learn.chatgpt.com/docs/app-server) · [Non-interactive execution](https://learn.chatgpt.com/docs/non-interactive-mode) · [Authentication](https://learn.chatgpt.com/docs/auth)

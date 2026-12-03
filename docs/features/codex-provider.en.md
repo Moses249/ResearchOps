@@ -1,4 +1,4 @@
-> **phase:** implement · owner @Moses249 · release unassigned
+> **phase:** release · owner @Moses249 · release unassigned
 
 # Codex account model connection
 
@@ -34,6 +34,12 @@ Codex mutations and actual model-consuming entry points enforce CSRF. Model test
 
 ## Verification
 
-Record final observed results after verification. Synthetic tests consume allowance. Production DB, reports and mail require separate adapter observation.
+2026-12-03, implementation `2b47f4b`: independent read-only QA PASS AC-1–AC-7. Full Rust suite: 94 passed, 1 inherited private-template test ignored; fmt/clippy/naming passed. QA independently executed 7 latest library tests, fmt/naming, unauthorized Host/Origin/auth probes, syntax checks for 3 JavaScript files and coverage of 61 bilingual HTML labels.
+
+Actual Native Windows/Docker Desktop synthetic Researcher/Verifier JSON calls and tested-state readback passed. Adversarial synthetic input produced JSON without accepted tool events or file mutation. Actual bridge reuse/idle graceful restart passed; busy shutdown/admission and output limits passed unit tests. QA reviewed runtime logs and independently read Docker `provider=codex,tested=true`; it did not repeat the entire suite or consume model quota.
+
+Reproduce with `scripts/dev.ps1 test`, `clippy`, `fmt`, `scripts/check-conventions.ps1` and `scripts/check-codex.ps1 -TestModels` against an isolated dashboard. Local evidence is ignored `.tools/codex-{tests,clippy,native-smoke,docker-smoke,adversarial,lifecycle}.log`. Synthetic calls consume allowance.
+
+Rollout limitation: existing localhost:8790 retains entered/unverified/unsaved DB settings in memory and was not restarted. The final Docker preview uses localhost:8897 and a separate volume. No production Supabase/report/email completion is proved. Retain CLI-version/base-bucket limitations and no unconditional zero-cost promise. PR targets `dev`; no merge/release performed.
 
 [Official App Server](https://learn.chatgpt.com/docs/app-server) · [Non-interactive execution](https://learn.chatgpt.com/docs/non-interactive-mode) · [Authentication](https://learn.chatgpt.com/docs/auth)
