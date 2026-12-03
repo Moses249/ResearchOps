@@ -8,6 +8,8 @@ Supabase is the default. Local uses a separate PostgreSQL workspace. Switching d
 
 1. Open **Connection settings** and load your private research profile.
 2. Enter the PostgreSQL URL and the profile's schema. MCP OAuth does not provide the application's PostgreSQL password; the initial connection URL is required once.
+
+   Use Supabase's Session pooler on IPv4-only networks. The app includes the official Supabase CA and always retains certificate/hostname verification. A supplied CA file overrides the default. Do not disable TLS verification for `self-signed certificate`/`UntrustedRoot` errors. [CA provenance](../../src/settings/supabase-root-2021.md)
 3. Verify the read connection, review the initialization SQL, then choose **Initialize settings storage and encrypt**. Only this explicit action prepares `researchops_settings`. The original research schema is unchanged. Use the DB role that owns the settings schema/tables.
 4. Subsequent model, search, and Google changes are encrypted in that store. Blank secret fields preserve the existing secret for the same connection. Forgetting is explicit.
 
